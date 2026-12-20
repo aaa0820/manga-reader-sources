@@ -257,7 +257,7 @@ async function runMock() {
   // 1) 发现/分类/排行/搜索/详情/游客探测
   mockHandler = defaultMock;
   let src = loadSource();
-  check("key/version", src.key === "lizimh" && src.version === "1.0.1");
+  check("key/version", src.key === "lizimh" && src.version === "1.0.2");
   const explore = await src.explore[0].load();
   const titles = Object.keys(explore);
   check("发现分区顺序与无推荐",
@@ -367,6 +367,70 @@ async function runMock() {
   const epRelogin = await src.comic.loadEp("100", "3");
   check("token 过期自动重登", epRelogin.images.length === 3
     && storedData.officialSession_v1.token === "login-token");
+
+  // 已登录但今日未完成广告任务解锁：chapter 恒 401，
+  // 自动重登后仍 401，应提示去官方 App 做广告任务，
+  // 不能误报成没填凭证
+  mockHandler = (url, headers, method, data) => {
+    if (url.includes("/app/api/chapter/v3/9003")) {
+      return { status: 401, body: JSON.stringify({ code: 401, msg: "无权限" }) };
+    }
+    return defaultMock(url, headers, method, data);
+  };
+  src = loadSource({
+    settings: {
+      accountEmail: "user@example.com", accountPassword: "secret-pwd",
+    },
+    data: {
+      officialSession_v1: { token: "login-token", createdAt: 1 },
+    },
+  });
+  await src.comic.loadInfo("100");
+  await expectThrow("已登录未解锁提示广告任务",
+    () => src.comic.loadEp("100", "3"), "今日未解锁");
+  await expectThrow("未解锁提示含官方App任务中心",
+    () => src.comic.loadEp("100", "3"), "任务中心完成广告任务");
+
+  // 已登录未解锁的真机形态：token 过鉴权后 chapter 回
+  // HTTP 400 业务拒绝（带 msg）。应提示广告任务、带服务器
+  // msg、不误导关 VPN、不重登、不刷入口/TXT 恢复
+  let chapterCalls = 0;
+  let loginCalls = 0;
+  let dohCalls = 0;
+  mockHandler = (url, headers, method, data) => {
+    if (url.includes("dns.google") || url.includes("dns.alidns.com")) {
+      dohCalls++;
+    }
+    if (url.includes("/app/api/user/login")) loginCalls++;
+    if (url.includes("/app/api/chapter/v3/9003")) {
+      chapterCalls++;
+      return {
+        status: 400,
+        body: JSON.stringify({ code: 400, msg: "请先完成广告任务", data: null }),
+      };
+    }
+    return defaultMock(url, headers, method, data);
+  };
+  src = loadSource({
+    settings: {
+      accountEmail: "user@example.com", accountPassword: "secret-pwd",
+    },
+    data: {
+      officialSession_v1: { token: "login-token", createdAt: 1 },
+    },
+  });
+  await src.comic.loadInfo("100");
+  let err400 = "";
+  try { await src.comic.loadEp("100", "3"); } catch (e) { err400 = String(e); }
+  check("400未解锁提示广告任务+服务器msg",
+    err400.includes("今日未解锁") && err400.includes("任务中心完成广告任务")
+    && err400.includes("服务器提示：请先完成广告任务"),
+    err400.slice(0, 120));
+  check("400不误导关VPN/不说游客",
+    !err400.includes("关 VPN") && !err400.includes("游客拿不到"));
+  check("400不重登不刷入口不走TXT",
+    chapterCalls === 1 && loginCalls === 0 && dohCalls === 0,
+    `chapter ${chapterCalls} login ${loginCalls} doh ${dohCalls}`);
 
   // 退出登录后会话清除，手填凭证也不再自动启用
   src = loadSource({ settings: { authToken: "good-token" } });
