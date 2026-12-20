@@ -400,7 +400,7 @@ async function mockTests() {
   mockHandler = baseMock;
   const src = loadSource();
   check("key/version/isAdult", src.key === "bilimanga"
-    && src.version === "1.0.1" && src.isAdult === true);
+    && src.version === "1.0.2" && src.isAdult === true);
   check("night cookie 已种", Object.values(cookieJar).flat()
     .some((c) => c.name === "night" && c.value === "0"));
 
@@ -646,6 +646,95 @@ async function mockTests() {
   check("退出后不自动登录", !headerLog.some((h) => h.method === "POST"));
   check("退出后night cookie补回", Object.values(cookieJar).flat()
     .some((c) => c.name === "night"));
+
+  // 图片代理改写两种格式（占位符编码 / 前缀拼接）
+  resetState();
+  storedSettings.imageProxy = "https://img.example.com/?url={url}";
+  mockHandler = baseMock;
+  const srcP0 = loadSource();
+  check("代理占位符改写编码", srcP0.applyImageProxy(
+    "https://i.motiezw.com/img/a.avif")
+    === "https://img.example.com/?url="
+    + encodeURIComponent("https://i.motiezw.com/img/a.avif"));
+  storedSettings.imageProxy = "https://img.example.com/?url=";
+  const srcP0b = loadSource();
+  check("代理前缀拼接", srcP0b.applyImageProxy(
+    "https://i.motiezw.com/img/a.avif")
+    === "https://img.example.com/?url="
+    + "https://i.motiezw.com/img/a.avif");
+  storedSettings.imageProxy = "not-a-url";
+  const srcP0c = loadSource();
+  check("非法代理设置忽略", srcP0c.imageProxy === ""
+    && srcP0c.applyImageProxy("https://i.motiezw.com/img/a.avif")
+      === "https://i.motiezw.com/img/a.avif");
+
+  // 直连图床全 403 + 填了代理 -> 优先走代理成功并记住
+  resetState();
+  storedSettings.imageProxy = "https://img.example.com/?url={url}";
+  mockHandler = (url, headers, method, data) => {
+    const u = new URL(url);
+    if (u.hostname === "img.example.com") return probeOk;
+    if (u.hostname === "i.motiezw.com") {
+      return { status: 403, body: "blocked" };
+    }
+    return baseMock(url, headers, method, data);
+  };
+  const srcP1 = loadSource();
+  const epP1 = await srcP1.comic.loadEp("1601", "132012");
+  check("直连403走代理", epP1.images.length === 8
+    && epP1.images.every((u) => u.startsWith(
+      "https://img.example.com/?url="
+      + encodeURIComponent("https://i.motiezw.com/"))),
+    epP1.images[0]);
+  check("代理胜出路径记住",
+    storedData._last_good_image_path === "proxy");
+  check("代理探测带中文语言头", headerLog.some((h) =>
+    h.url.startsWith("https://img.example.com/")
+    && (h.headers["Accept-Language"] || "").includes("zh")));
+  const imgCfgP1 = await srcP1.comic.onImageLoad(
+    epP1.images[0], "1601", "132012");
+  check("已代理URL不重复代理", imgCfgP1.url === epP1.images[0]);
+  const thumbP1 = await srcP1.comic.onThumbnailLoad(
+    "https://www.bilimanga.net/files/cartoon/image/1/1601/1601s.jpg?123");
+  check("封面走代理", thumbP1.url.startsWith(
+    "https://img.example.com/?url="), thumbP1.url);
+
+  // 代理失败 -> 回退直连组合成功，路径记 direct
+  resetState();
+  storedSettings.imageProxy = "https://img.example.com/?url={url}";
+  mockHandler = (url, headers, method, data) => {
+    const u = new URL(url);
+    if (u.hostname === "img.example.com") {
+      return { status: 502, body: "bad gateway" };
+    }
+    return baseMock(url, headers, method, data);
+  };
+  const srcP2 = loadSource();
+  const epP2 = await srcP2.comic.loadEp("1601", "132012");
+  check("代理失败回退直连", epP2.images.length === 8
+    && epP2.images.every((u) => u.startsWith("https://i.motiezw.com/"))
+    && storedData._last_good_image_path === "direct",
+    epP2.images[0]);
+
+  // 代理与直连全失败 -> 报错带代理原因
+  resetState();
+  storedSettings.imageProxy = "https://img.example.com/?url={url}";
+  mockHandler = (url, headers, method, data) => {
+    const u = new URL(url);
+    if (u.hostname === "img.example.com") {
+      return { status: 502, body: "bad gateway" };
+    }
+    if (u.hostname === "i.motiezw.com") {
+      return { status: 403, body: "blocked" };
+    }
+    return baseMock(url, headers, method, data);
+  };
+  const srcP3 = loadSource();
+  let errP3 = "";
+  try { await srcP3.comic.loadEp("1601", "132012"); }
+  catch (e) { errP3 = String(e); }
+  check("代理直连全失败报错", errP3.includes("图片代理")
+    && errP3.includes("403"), errP3);
 
   // 设置兼容：非法域名回默认
   resetState();
