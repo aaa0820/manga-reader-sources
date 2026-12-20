@@ -84,6 +84,16 @@
  *   本机、只发站点 HTTPS 登录接口。另声明 Venera
  *   account.login/logout 兼容（上游的 WebView 登录
  *   漫读宿主不支持，未声明）。
+ * - 图片代理（v1.0.2）：真机 4 套 headers 组合全
+ *   403，坐实用户 VPN 出口被 i.motiezw.com 按 IP
+ *   拦、源侧换头救不了。源设置「图片代理地址」填
+ *   自建代理（默认空=直连，支持 {url} 占位符与
+ *   前缀拼接两种写法），正文/封面优先探测代理、
+ *   失败回退直连组合，胜出路径记住；代理请求仍带
+ *   中文语言头。仓库 proxy-example/worker.js 附
+ *   Cloudflare Worker 示例（只转发哔哩图床/站点
+ *   域名，防 SSRF/滥用），源内不硬编码任何个人
+ *   域名。
  *
  * 未实现：收藏同步、评论、搜索验证码输入（宿主不支持）。
  */
@@ -92,7 +102,7 @@ class BiliManga extends ComicSource {
 
     key = "bilimanga"
 
-    version = "1.0.1"
+    version = "1.0.2"
 
     minAppVersion = "1.6.0"
 
@@ -298,6 +308,64 @@ class BiliManga extends ComicSource {
         const idx = Number.isInteger(combo)
             ? combo : this.rememberedImageCombo()
         return combos[idx] || combos[0]
+    }
+
+    /* ---------- 图片代理（自建，默认空=直连） ---------- */
+
+    // 设置值两种写法：占位符 https://你的域名/?url={url}
+    // （原 URL 自动 encodeURIComponent），或简单前缀
+    // https://你的域名/?url= / https://你的域名/proxy/
+    // （直接拼接原 URL）。非 http(s) 开头视为未填。
+    get imageProxy() {
+        const raw = this.trim(this.loadSetting("imageProxy"))
+        return /^https?:\/\//i.test(raw) ? raw : ""
+    }
+
+    applyImageProxy(url) {
+        const proxy = this.imageProxy
+        const target = this.trim(url)
+        if (!proxy || !target) return target
+        if (this.isProxiedUrl(target)) return target
+        if (proxy.includes("{url}")) {
+            return proxy.split("{url}")
+                .join(encodeURIComponent(target))
+        }
+        return proxy + target
+    }
+
+    isProxiedUrl(url) {
+        const proxy = this.imageProxy
+        if (!proxy) return false
+        const prefix = proxy.split("{url}")[0]
+        return !!prefix && this.trim(url).startsWith(prefix)
+    }
+
+    // 胜出路径（proxy/direct）记住并绑定代理设置值：
+    // 换了代理地址就重新探测，不拿旧结论套新代理。
+    rememberedImagePath() {
+        if (this._goodImagePath
+            && this._goodImagePathFor === this.imageProxy) {
+            return this._goodImagePath
+        }
+        try {
+            const path = this.loadData("_last_good_image_path")
+            const pathFor = this.loadData("_last_good_image_path_for")
+            if ((path === "proxy" || path === "direct")
+                && pathFor === this.imageProxy) {
+                return path
+            }
+        } catch (e) { /* 读不到就重新探测 */ }
+        return ""
+    }
+
+    rememberImagePath(path) {
+        this._goodImagePath = path
+        this._goodImagePathFor = this.imageProxy
+        this._goodImagePathAt = Date.now()
+        try {
+            this.saveData("_last_good_image_path", path)
+            this.saveData("_last_good_image_path_for", this.imageProxy)
+        } catch (e) { /* 记不住不影响本次使用 */ }
     }
 
     /* ---------- cookie（合并写，避免宿主整罐替换） ---------- */
@@ -620,13 +688,21 @@ class BiliManga extends ComicSource {
 
     // 选封面域名：全封面共享一次同时竞速探测（宿主逐张
     // 调 onThumbnailLoad 并等齐），胜出记住 10 分钟；
-    // 全失败返回 "" 且 2 分钟内不再探
+    // 全失败返回 "" 且 2 分钟内不再探。填了图片代理时
+    // 先探代理（返回 "proxy"），失败再直连竞速。
     async pickCoverHost(pathQuery, originalHost) {
-        if (this._goodCoverHost
+        if (this.imageProxy
+            && this.rememberedImagePath() === "proxy"
+            && Date.now() - (this._goodImagePathAt || 0)
+                < 10 * 60 * 1000) {
+            return "proxy"
+        }
+        if (!this.imageProxy && this._goodCoverHost
             && Date.now() - (this._goodCoverAt || 0) < 10 * 60 * 1000) {
             return this._goodCoverHost
         }
         if (this._coverProbeFailedAt
+            && this._coverProbeFailedFor === this.imageProxy
             && Date.now() - this._coverProbeFailedAt < 2 * 60 * 1000) {
             return ""
         }
@@ -638,6 +714,17 @@ class BiliManga extends ComicSource {
                 originalHost,
             ].filter(Boolean))]
             this._coverProbePromise = (async () => {
+                if (this.imageProxy) {
+                    try {
+                        await this._probeImage(
+                            this.applyImageProxy("https://"
+                                + (originalHost || this.activeDomain)
+                                + pathQuery),
+                            this.baseUrl + "/", 6000)
+                        this.rememberImagePath("proxy")
+                        return "proxy"
+                    } catch (e) { /* 代理不通回退直连竞速 */ }
+                }
                 const deadline = Date.now() + 6000
                 const pending = new Map()
                 for (const host of hosts) {
@@ -664,10 +751,14 @@ class BiliManga extends ComicSource {
                     pending.delete(r.host)
                     if (r.ok) {
                         this.rememberCoverHost(r.host)
+                        if (this.imageProxy) {
+                            this.rememberImagePath("direct")
+                        }
                         return r.host
                     }
                 }
                 this._coverProbeFailedAt = Date.now()
+                this._coverProbeFailedFor = this.imageProxy
                 return ""
             })().finally(() => { this._coverProbePromise = null })
         }
@@ -1178,12 +1269,29 @@ class BiliManga extends ComicSource {
             return { images }
         },
 
-        // 封面改写到竞速胜出的站点域名；全失败退回原地址
+        // 封面改写到竞速胜出的站点域名（填了代理且代理
+        // 胜出时走代理）；全失败退回原地址
         onThumbnailLoad: async (url) => {
             const headers = this.imageHeaders(this.baseUrl + "/")
+            if (this.isProxiedUrl(url)) return { url, headers }
             const p = this.splitCover(url)
-            if (!p) return { url, headers }
+            if (!p) {
+                // i.motiezw.com/cover/... 形态：代理胜出时改写
+                if (this.imageProxy
+                    && this.rememberedImagePath() === "proxy"
+                    && /^https:\/\/i\.motiezw\.com\//i.test(url)) {
+                    return { url: this.applyImageProxy(url), headers }
+                }
+                return { url, headers }
+            }
             const host = await this.pickCoverHost(p.pathQuery, p.host)
+            if (host === "proxy") {
+                return {
+                    url: this.applyImageProxy(
+                        "https://" + p.host + p.pathQuery),
+                    headers,
+                }
+            }
             return {
                 url: "https://" + (host || p.host) + p.pathQuery,
                 headers,
@@ -1194,7 +1302,12 @@ class BiliManga extends ComicSource {
                 && /^\d+$/.test(this.trim(epId))
                 ? this.baseUrl + "/read/" + comicId + "/" + epId + ".html"
                 : this.baseUrl + "/"
-            return { url, headers: this.imageHeaders(referer) }
+            // loadEp 已改写成代理 URL 的不重复代理；直连
+            // URL 在代理路径胜出时补改写（下载/旧缓存等）
+            const finalUrl = this.imageProxy
+                && this.rememberedImagePath() === "proxy"
+                ? this.applyImageProxy(url) : url
+            return { url: finalUrl, headers: this.imageHeaders(referer) }
         },
 
         onClickTag: (namespace, tag) => {
@@ -1600,6 +1713,8 @@ class BiliManga extends ComicSource {
     // 整章域名。遇 403 自动换 headers 组合重试（见
     // imageHeaderCombos），胜出组合记住供正文加载用；
     // 全失败中文报错带原因，不返回下不动的图。
+    // 填了图片代理时优先探测代理（直连被 IP 拦时靠
+    // 它），代理失败回退直连组合，胜出路径记住。
     async probeAndRewriteImages(images, comicId, chapterId) {
         const parts = images.map((u) => this.splitImage(u))
         const first = parts.find(Boolean)
@@ -1610,18 +1725,35 @@ class BiliManga extends ComicSource {
             first.host,
             BiliManga.imageHost,
         ].filter(Boolean))]
+        const referer = this.baseUrl + "/read/" + comicId
+            + "/" + chapterId + ".html"
+        const errors = []
+        if (this.imageProxy) {
+            if (this.rememberedImagePath() === "proxy"
+                && Date.now() - (this._goodImagePathAt || 0)
+                    < 10 * 60 * 1000) {
+                return images.map((url) => this.applyImageProxy(url))
+            }
+            try {
+                await this._probeImage(
+                    this.applyImageProxy(
+                        "https://" + first.host + first.pathQuery),
+                    referer, 8000)
+                this.rememberImagePath("proxy")
+                return images.map((url) => this.applyImageProxy(url))
+            } catch (e) {
+                errors.push("图片代理 " + String(e))
+            }
+        }
         const remembered = this.rememberedImageHost()
-        if (remembered && hosts.includes(remembered)
+        if (!this.imageProxy && remembered && hosts.includes(remembered)
             && this._goodImageHost === remembered
             && Date.now() - (this._goodImageAt || 0) < 10 * 60 * 1000) {
             return images.map((url, i) => parts[i]
                 ? "https://" + remembered + parts[i].pathQuery : url)
         }
-        const referer = this.baseUrl + "/read/" + comicId
-            + "/" + chapterId + ".html"
         const comboOrder = [...new Set([
             this.rememberedImageCombo(), 0, 1, 2, 3])]
-        const errors = []
         let combosTried = 0
         for (const combo of comboOrder) {
             combosTried++
@@ -1650,6 +1782,9 @@ class BiliManga extends ComicSource {
                 if (r.ok) {
                     this.rememberImageHost(r.host)
                     this.rememberImageCombo(combo)
+                    if (this.imageProxy) {
+                        this.rememberImagePath("direct")
+                    }
                     return images.map((url, i) => parts[i]
                         ? "https://" + r.host + parts[i].pathQuery : url)
                 }
@@ -1660,10 +1795,13 @@ class BiliManga extends ComicSource {
             if (!saw403) break
         }
         throw "哔哩漫画图片加载失败：已自动尝试 " + hosts.length
-            + " 个图床、" + combosTried + " 套请求头组合均不可用"
+            + " 个图床、" + combosTried + " 套请求头组合"
+            + (this.imageProxy ? "和图片代理" : "") + "均不可用"
             + (errors.length ? "（" + errors.join("；") + "）" : "")
             + "。多半是当前 VPN 出口被图床拦截，"
             + "可换地区节点或关 VPN 后重试"
+            + (this.imageProxy ? "，或检查图片代理是否部署正确"
+                : "，或在源设置里填自建图片代理")
     }
 
     /* ---------- 账号登录 ---------- */
@@ -1800,6 +1938,17 @@ class BiliManga extends ComicSource {
                 },
             ],
             default: "auto",
+        },
+        imageProxy: {
+            title: "图片代理地址（选填）",
+            type: "input",
+            default: "",
+            description: "图床被当前网络拦截（全 403）时填自建"
+                + "代理，默认空=直连。写法一（占位符，推荐）："
+                + "https://你的域名/?url={url}；写法二（前缀）："
+                + "https://你的域名/?url= 。填了优先走代理、"
+                + "失败自动回退直连。Cloudflare Worker 示例见"
+                + "源仓库 proxy-example/worker.js。",
         },
         accountUsername: {
             title: "哔哩漫画账号（选填）",
