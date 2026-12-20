@@ -136,6 +136,10 @@ function noiseIndex(orderId, sid, count) {
 }
 
 function baseMock(url) {
+  if (url.includes(".s3imgs.top/")) {
+    // 图床 Range 探测：206 + 足够大的 body 判可达
+    return { status: 206, body: "x".repeat(200) };
+  }
   if (url.includes("/v1/mangas")) {
     return { body: listBody([item(1, "甲漫画"), item(2, "乙漫画")]) };
   }
@@ -180,7 +184,7 @@ function baseMock(url) {
 async function runMock() {
   const src = loadSource();
   check("元信息（key 沿用上游 hipmh）",
-    src.key === "hipmh" && src.version === "1.0.0" && src.name === "嬉皮漫画",
+    src.key === "hipmh" && src.version === "1.0.1" && src.name === "嬉皮漫画",
     `key=${src.key} version=${src.version}`);
   check("设置默认（站点 m / 接口 hipapi1 / 图片自动）",
     src.settings.siteHost.default === "m.hipmh.com"
@@ -258,6 +262,66 @@ async function runMock() {
   catch (e) { err = String(e); }
   check("全部接口域名失败中文报错", err.includes("已自动尝试"), err);
 
+  // 图床探测：首选 hip-tx-1 超时自动换 hip-cf-1 并记住
+  const line1Mock = (url) => {
+    if (url.includes("hip-tx-1.s3imgs.top")) {
+      return { delay: 8000, status: 206, body: "x".repeat(200) };
+    }
+    if (url.includes("/v2/chapter")) {
+      const r = baseMock(url);
+      const j = JSON.parse(r.body);
+      j.data.line = 1;
+      return { body: JSON.stringify(j) };
+    }
+    return baseMock(url);
+  };
+  delete storedData["_last_good_image_host"];
+  delete storedData["_last_good_image_host_for"];
+  const src4 = loadSource();
+  mockHandler = line1Mock;
+  const epSwitched = await src4.comic.loadEp(shortMid, epId);
+  check("首选图床超时自动换第二图床并记住",
+    epSwitched.images.length === 4
+    && epSwitched.images.every((u) => u.startsWith("https://hip-cf-1.s3imgs.top/"))
+    && storedData["_last_good_image_host"] === "https://hip-cf-1.s3imgs.top"
+    && storedData["_last_good_image_host_for"] === "auto",
+    epSwitched.images[0]);
+  requestLog.length = 0;
+  await src4.comic.loadEp(shortMid, epId);
+  check("记住的图床短期内直接用不重探",
+    !requestLog.some((u) => u.includes(".s3imgs.top/")));
+  const src5 = loadSource();
+  requestLog.length = 0;
+  const epRemembered = await src5.comic.loadEp(shortMid, epId);
+  const probed = requestLog.filter((u) => u.includes(".s3imgs.top/"));
+  check("新实例先探测记住的图床",
+    epRemembered.images[0].startsWith("https://hip-cf-1.s3imgs.top/")
+    && probed.length === 1 && probed[0].includes("hip-cf-1."),
+    probed.join(" "));
+
+  // 手动选线路1探测失败也自动换
+  delete storedData["_last_good_image_host"];
+  delete storedData["_last_good_image_host_for"];
+  storedSettings.imageLine = "1";
+  const src6 = loadSource();
+  const epManual = await src6.comic.loadEp(shortMid, epId);
+  check("手动线路1不可达自动换图床",
+    epManual.images.every((u) => u.startsWith("https://hip-cf-1.s3imgs.top/"))
+    && storedData["_last_good_image_host_for"] === "1");
+  delete storedSettings.imageLine;
+
+  // 全部图床不可达中文报错
+  delete storedData["_last_good_image_host"];
+  delete storedData["_last_good_image_host_for"];
+  const src7 = loadSource();
+  mockHandler = (url) => url.includes(".s3imgs.top/")
+    ? { throw: "connection timed out" } : line1Mock(url);
+  err = "";
+  try { await src7.comic.loadEp(shortMid, epId); } catch (e) { err = String(e); }
+  check("全部图床不可达中文报错",
+    err.includes("已自动尝试 4 个图床") && err.includes("hip-tx-1.s3imgs.top")
+    && err.includes("VPN"), err);
+
   const imgCfg = await src.comic.onImageLoad("https://hip-tx-1.s3imgs.top/a/001.webp");
   check("图片带 Referer 与移动 UA",
     imgCfg.headers.Referer === "https://m.hipmh.com/"
@@ -314,6 +378,25 @@ async function runReal() {
       `HTTP ${res.status} ${res.headers.get("content-type")}`);
     await res.arrayBuffer();
   }
+
+  // 各候选图床同路径可达性（s1 对 tx 路径 404 属预期，探测会跳过）
+  const firstPath = ep.images[0].replace(/^https:\/\/[^/]+/, "");
+  const hostResults = [];
+  for (const host of ["hip-tx-1.s3imgs.top", "hip-cf-1.s3imgs.top",
+    "hip-tx-s1.s3imgs.top", "hip-cf-s1.s3imgs.top"]) {
+    try {
+      const res = await fetch(`https://${host}${firstPath}`, {
+        headers: { Range: "bytes=0-0", Referer: "https://m.hipmh.com/" },
+      });
+      hostResults.push(`${host}=${res.status}`);
+      await res.arrayBuffer();
+    } catch (e) {
+      hostResults.push(`${host}=ERR`);
+    }
+  }
+  check("候选图床探测（至少两个可达）",
+    hostResults.filter((r) => r.endsWith("=206") || r.endsWith("=200")).length >= 2,
+    hostResults.join(" "));
 
   console.log(failures ? `\n${failures} 项失败` : "\n全部通过");
   process.exit(failures ? 1 : 0);
