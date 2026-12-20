@@ -217,7 +217,7 @@ async function runMock() {
 
   const explore = await src.explore[0].load(null);
   check("发现页分组（hotComics 改名最近更新，不再叫热门）",
-    explore["推荐"]?.length === 2 && explore["最近更新"]?.length === 1
+    !("推荐" in explore) && explore["最近更新"]?.length === 1
     && explore["今日排行"]?.length === 1 && !("热门" in explore) && !("最新" in explore),
     Object.keys(explore).join("/"));
 
