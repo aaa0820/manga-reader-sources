@@ -41,14 +41,16 @@ class ComicSource {
 
 let mockHandler = null;
 const requestLog = [];
+const headerLog = [];
 const Network = {
   async get(url, headers) {
     requestLog.push(url);
+    headerLog.push({ url, headers });
     if (mockMode) {
       const r = mockHandler(url, headers);
       if (r.delay) await new Promise((res) => setTimeout(res, r.delay));
       if (r.throw) throw new Error(r.throw);
-      return { status: r.status ?? 200, headers: {}, body: r.body ?? "" };
+      return { status: r.status ?? 200, headers: r.headers ?? {}, body: r.body ?? "" };
     }
     const res = await fetch(url, { headers });
     return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() };
@@ -137,8 +139,12 @@ function noiseIndex(orderId, sid, count) {
 
 function baseMock(url) {
   if (url.includes(".s3imgs.top/")) {
-    // 图床 Range 探测：206 + 足够大的 body 判可达
-    return { status: 206, body: "x".repeat(200) };
+    // 图床大 Range 探测：206 + 256KB 校验量判可达
+    return { status: 206, body: "x".repeat(1024), headers: {
+      "content-type": "image/webp",
+      "content-length": "262144",
+      "content-range": "bytes 0-262143/524288",
+    } };
   }
   if (url.includes("/v1/mangas")) {
     return { body: listBody([item(1, "甲漫画"), item(2, "乙漫画")]) };
@@ -184,7 +190,7 @@ function baseMock(url) {
 async function runMock() {
   const src = loadSource();
   check("元信息（key 沿用上游 hipmh）",
-    src.key === "hipmh" && src.version === "1.0.1" && src.name === "嬉皮漫画",
+    src.key === "hipmh" && src.version === "1.0.2" && src.name === "嬉皮漫画",
     `key=${src.key} version=${src.version}`);
   check("设置默认（站点 m / 接口 hipapi1 / 图片自动）",
     src.settings.siteHost.default === "m.hipmh.com"
@@ -262,10 +268,26 @@ async function runMock() {
   catch (e) { err = String(e); }
   check("全部接口域名失败中文报错", err.includes("已自动尝试"), err);
 
-  // 图床探测：首选 hip-tx-1 超时自动换 hip-cf-1 并记住
+  // 图床竞速：tx-1 小请求能通但大 Range 慢（1.5 秒下完
+  // 校验量，旧错峰探测会先选中它），cf-1 快（0.1 秒）；
+  // 同时竞速应选 cf-1，且探测请求带大 Range
+  const imgHeaders = {
+    "content-type": "image/webp",
+    "content-length": "262144",
+    "content-range": "bytes 0-262143/524288",
+  };
   const line1Mock = (url) => {
     if (url.includes("hip-tx-1.s3imgs.top")) {
-      return { delay: 8000, status: 206, body: "x".repeat(200) };
+      return { delay: 1500, status: 206, body: "x".repeat(1024),
+        headers: imgHeaders };
+    }
+    if (url.includes("hip-cf-1.s3imgs.top")) {
+      return { delay: 100, status: 206, body: "x".repeat(1024),
+        headers: imgHeaders };
+    }
+    if (url.includes("-s1.s3imgs.top")) {
+      // s1 图床对 tx 路径回 404（真实实测）
+      return { status: 404, body: "" };
     }
     if (url.includes("/v2/chapter")) {
       const r = baseMock(url);
@@ -275,17 +297,29 @@ async function runMock() {
     }
     return baseMock(url);
   };
-  delete storedData["_last_good_image_host"];
-  delete storedData["_last_good_image_host_for"];
+  // 旧版（1 字节探测）记住的 tx-1 记录应被版本化 key 失效
+  storedData["_last_good_image_host"] = "https://hip-tx-1.s3imgs.top";
+  storedData["_last_good_image_host_for"] = "auto";
+  delete storedData["_last_good_image_host_v2"];
+  delete storedData["_last_good_image_host_v2_for"];
   const src4 = loadSource();
   mockHandler = line1Mock;
+  requestLog.length = 0;
+  headerLog.length = 0;
   const epSwitched = await src4.comic.loadEp(shortMid, epId);
-  check("首选图床超时自动换第二图床并记住",
+  const probedHosts = requestLog.filter((u) => u.includes(".s3imgs.top/"));
+  const probeRanges = headerLog
+    .filter((h) => h.url.includes(".s3imgs.top/"))
+    .map((h) => h.headers?.Range);
+  check("tx 慢 cf 快时同时竞速选 cf、旧记住记录失效重探",
     epSwitched.images.length === 4
     && epSwitched.images.every((u) => u.startsWith("https://hip-cf-1.s3imgs.top/"))
-    && storedData["_last_good_image_host"] === "https://hip-cf-1.s3imgs.top"
-    && storedData["_last_good_image_host_for"] === "auto",
-    epSwitched.images[0]);
+    && storedData["_last_good_image_host_v2"] === "https://hip-cf-1.s3imgs.top"
+    && storedData["_last_good_image_host_v2_for"] === "auto"
+    && probedHosts.some((u) => u.includes("hip-tx-1."))
+    && probedHosts.some((u) => u.includes("hip-cf-1."))
+    && probeRanges.every((r) => r === "bytes=0-262143"),
+    `${epSwitched.images[0]} 探测=${probedHosts.length} Range=${probeRanges[0]}`);
   requestLog.length = 0;
   await src4.comic.loadEp(shortMid, epId);
   check("记住的图床短期内直接用不重探",
@@ -293,26 +327,45 @@ async function runMock() {
   const src5 = loadSource();
   requestLog.length = 0;
   const epRemembered = await src5.comic.loadEp(shortMid, epId);
-  const probed = requestLog.filter((u) => u.includes(".s3imgs.top/"));
-  check("新实例先探测记住的图床",
+  check("新实例重新竞速验证图床（不盲信记住记录）",
     epRemembered.images[0].startsWith("https://hip-cf-1.s3imgs.top/")
-    && probed.length === 1 && probed[0].includes("hip-cf-1."),
-    probed.join(" "));
+    && requestLog.some((u) => u.includes("hip-cf-1."))
+    && requestLog.some((u) => u.includes("hip-tx-1.")));
 
-  // 手动选线路1探测失败也自动换
-  delete storedData["_last_good_image_host"];
-  delete storedData["_last_good_image_host_for"];
+  // 吞吐太慢判不可用：tx 只下到 32KB/2MB 用了 2 秒，
+  // 整图预计远超宿主 30 秒超时；其余图床 404 时报错带太慢
+  const srcSlow = loadSource();
+  mockHandler = (url) => {
+    if (url.includes("hip-tx-1.s3imgs.top")) {
+      return { delay: 2000, status: 206, body: "x".repeat(1024),
+        headers: { "content-type": "image/webp",
+          "content-length": "32768",
+          "content-range": "bytes 0-32767/2097152" } };
+    }
+    if (url.includes(".s3imgs.top/")) return { status: 404, body: "" };
+    return line1Mock(url);
+  };
+  err = "";
+  try { await srcSlow.comic.loadEp(shortMid, epId); }
+  catch (e) { err = String(e); }
+  check("吞吐太慢判图床不可用并报错说明",
+    err.includes("下载太慢") && err.includes("hip-tx-1.s3imgs.top"), err);
+
+  // 手动选线路1（tx）慢于 cf 时也自动换
+  delete storedData["_last_good_image_host_v2"];
+  delete storedData["_last_good_image_host_v2_for"];
   storedSettings.imageLine = "1";
   const src6 = loadSource();
+  mockHandler = line1Mock;
   const epManual = await src6.comic.loadEp(shortMid, epId);
-  check("手动线路1不可达自动换图床",
+  check("手动线路1慢于 CF 自动换图床",
     epManual.images.every((u) => u.startsWith("https://hip-cf-1.s3imgs.top/"))
-    && storedData["_last_good_image_host_for"] === "1");
+    && storedData["_last_good_image_host_v2_for"] === "1");
   delete storedSettings.imageLine;
 
   // 全部图床不可达中文报错
-  delete storedData["_last_good_image_host"];
-  delete storedData["_last_good_image_host_for"];
+  delete storedData["_last_good_image_host_v2"];
+  delete storedData["_last_good_image_host_v2_for"];
   const src7 = loadSource();
   mockHandler = (url) => url.includes(".s3imgs.top/")
     ? { throw: "connection timed out" } : line1Mock(url);
@@ -397,6 +450,23 @@ async function runReal() {
   check("候选图床探测（至少两个可达）",
     hostResults.filter((r) => r.endsWith("=206") || r.endsWith("=200")).length >= 2,
     hostResults.join(" "));
+
+  // tx/cf 首图整图下载耗时（模拟宿主图片管线整图下载）
+  for (const host of ["hip-tx-1.s3imgs.top", "hip-cf-1.s3imgs.top"]) {
+    const t0 = Date.now();
+    try {
+      const res = await fetch(`https://${host}${firstPath}`, {
+        headers: { Referer: "https://m.hipmh.com/" },
+      });
+      const buf = await res.arrayBuffer();
+      const ms = Date.now() - t0;
+      check(`整图下载 ${host}`, res.status === 200 && buf.byteLength > 0,
+        `HTTP ${res.status} ${Math.round(buf.byteLength / 1024)}KB ${ms}ms `
+        + `${Math.round(buf.byteLength / Math.max(1, ms))}KB/s`);
+    } catch (e) {
+      check(`整图下载 ${host}`, false, String(e));
+    }
+  }
 
   console.log(failures ? `\n${failures} 项失败` : "\n全部通过");
   process.exit(failures ? 1 : 0);
