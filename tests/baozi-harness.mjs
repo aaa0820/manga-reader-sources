@@ -296,6 +296,7 @@ const probeOk = {
 function baseMock(url, headers, method) {
   const u = new URL(url);
   if (u.pathname.includes("/scomic/")) return probeOk;
+  if (u.pathname.includes("/cover/")) return probeOk;
   if (method === "POST" && u.pathname === "/api/bui/signin") {
     return { body: JSON.stringify({ code: "OK", result: true, data: "tok123" }) };
   }
@@ -324,7 +325,7 @@ async function mockTests() {
   resetState();
   mockHandler = baseMock;
   const src = loadSource();
-  check("key/version", src.key === "baozi" && src.version === "1.0.0");
+  check("key/version", src.key === "baozi" && src.version === "1.0.1");
 
   const explore = await src.explore[0].load(null);
   const titles = Object.keys(explore);
@@ -334,7 +335,11 @@ async function mockTests() {
 
   const cat = await src.categoryComics.load("恋爱", "type:lianai", ["kr", "serial"], 1);
   check("分类API", cat.comics.length === 2 && cat.maxPage === 2
-    && cat.comics[0].cover.includes("static-tw.baozimh.com/cover/cat-one.jpg"));
+    && cat.comics[0].cover.includes("as.baozimh.com/cover/cat-one.jpg"));
+  check("发现封面改写正文图床+尺寸参数保留",
+    explore["热门漫画"][0].cover
+      === "https://as.baozimh.com/cover/hot-one.jpg?w=285&h=375&q=100",
+    explore["热门漫画"][0].cover);
   check("分类参数透传", requestLog.some((u) =>
     u.includes("type=lianai&region=kr&state=serial")));
   const region = await src.categoryComics.load("韩国", "region:kr", ["all", "all"], 1);
@@ -367,9 +372,65 @@ async function mockTests() {
   check("图床探测大Range", headerLog.some((h) =>
     h.headers?.Range === "bytes=0-262143"));
 
-  const thumb = await src.comic.onThumbnailLoad("https://static-tw.baozimh.com/cover/x.jpg");
+  check("详情封面改写正文图床",
+    info.cover.startsWith("https://") && !info.cover.includes("static-tw")
+    && info.cover.includes("/cover/yirenzhixia-dongmantang.jpg?w=285&h=375&q=100"),
+    info.cover);
+  const thumb = await src.comic.onThumbnailLoad("https://static-tw.baozimh.com/cover/x.jpg?w=285&h=375&q=100");
   const image = await src.comic.onImageLoad(ep.images[0]);
   check("防盗链头", !!thumb.headers.Referer && !!image.headers["User-Agent"]);
+  check("旧static封面经onThumbnailLoad改写",
+    !thumb.url.includes("static-tw") && thumb.url.includes("/cover/x.jpg?w=285&h=375&q=100"),
+    thumb.url);
+
+  // 封面图床竞速：static-tw 503、as 慢、s1 快 -> 选 s1 并记住；
+  // 并发逐张调用共享一次探测（每图床只探一次）
+  resetState();
+  mockHandler = (url, headers, method) => {
+    if (url.includes("/cover/")) {
+      if (url.includes("static-tw")) return { status: 503, body: "x" };
+      if (url.includes("as.baozimh.com")) return { ...probeOk, delay: 400 };
+      return { ...probeOk, delay: url.includes("s1.bzcdn") ? 10 : 200 };
+    }
+    return baseMock(url, headers, method);
+  };
+  const srcCover = loadSource();
+  const thumbs = await Promise.all([1, 2, 3].map((n) =>
+    srcCover.comic.onThumbnailLoad(
+      `https://static-tw.baozimh.com/cover/c${n}.jpg?w=285&h=375&q=100`)));
+  check("封面竞速选快图床", thumbs.every((t) =>
+    t.url.startsWith("https://s1.bzcdn.net/cover/"))
+    && storedData._last_good_cover_cdn === "s1.bzcdn.net",
+    thumbs[0].url);
+  const coverProbes = requestLog.filter((u) => u.includes("/cover/"));
+  check("封面探测共享一次", coverProbes.length === 7
+    && new Set(coverProbes.map((u) => new URL(u).hostname)).size === 7,
+    coverProbes.join(","));
+  check("封面探测大Range", headerLog.some((h) =>
+    h.url.includes("/cover/") && h.headers?.Range === "bytes=0-262143"));
+  const probesBefore = requestLog.filter((u) => u.includes("/cover/")).length;
+  await srcCover.comic.onThumbnailLoad("https://static-tw.baozimh.com/cover/c9.jpg");
+  check("记住封面图床10分钟不重探",
+    requestLog.filter((u) => u.includes("/cover/")).length === probesBefore);
+
+  // 封面全图床失败退回原地址且不反复探测；非封面不探测
+  resetState();
+  mockHandler = (url, headers, method) => {
+    if (url.includes("/cover/")) return { status: 503, body: "x" };
+    return baseMock(url, headers, method);
+  };
+  const srcCoverFail = loadSource();
+  const thumbFail = await srcCoverFail.comic.onThumbnailLoad(
+    "https://static-tw.baozimh.com/cover/x.jpg?w=285&h=375&q=100");
+  check("封面全失败退回原地址",
+    thumbFail.url === "https://static-tw.baozimh.com/cover/x.jpg?w=285&h=375&q=100",
+    thumbFail.url);
+  const failProbes = requestLog.filter((u) => u.includes("/cover/")).length;
+  await srcCoverFail.comic.onThumbnailLoad("https://static-tw.baozimh.com/cover/y.jpg");
+  const thumbOther = await srcCoverFail.comic.onThumbnailLoad("https://example.com/a.jpg");
+  check("封面失败缓存+非封面不探测",
+    requestLog.filter((u) => u.includes("/cover/")).length === failProbes
+    && thumbOther.url === "https://example.com/a.jpg");
 
   // 域名自动切换：webmota 403 验证页 -> kukuc 成功并记住
   resetState();
@@ -541,8 +602,50 @@ async function realTests() {
   const coverRes = await fetch(info.cover, {
     headers: { "User-Agent": "Mozilla/5.0", Referer: "https://cn.webmota.com/", Range: "bytes=0-0" },
   });
-  console.log("封面可达:", coverRes.status, coverRes.headers.get("content-type"));
+  console.log("封面可达:", info.cover, coverRes.status, coverRes.headers.get("content-type"));
   check("真实封面206", coverRes.status === 206 || coverRes.status === 200);
+  check("真实封面不在static-tw", !info.cover.includes("static-tw"));
+
+  // 发现页封面实际下载（整张）+ onThumbnailLoad 改写后下载
+  const firstCover = Object.values(explore)[0][0].cover;
+  const fcRes = await fetch(firstCover, {
+    headers: { "User-Agent": "Mozilla/5.0", Referer: "https://cn.webmota.com/" },
+  });
+  const fcBytes = (await fcRes.arrayBuffer()).byteLength;
+  console.log("发现页封面整张:", firstCover, fcRes.status,
+    fcRes.headers.get("content-type"), fcBytes + "B");
+  check("真实发现封面整张下载", fcRes.status === 200 && fcBytes > 1024);
+  const thumbReal = await src.comic.onThumbnailLoad(
+    firstCover.replace(/^https:\/\/[^/]+/, "https://static-tw.baozimh.com"));
+  const thRes = await fetch(thumbReal.url, {
+    headers: { "User-Agent": "Mozilla/5.0", Referer: "https://cn.webmota.com/", Range: "bytes=0-1023" },
+  });
+  console.log("onThumbnailLoad改写封面:", thumbReal.url, thRes.status,
+    thRes.headers.get("content-type"));
+  check("真实封面改写206", (thRes.status === 206 || thRes.status === 200)
+    && !thumbReal.url.includes("static-tw"));
+
+  // 封面同路径图床互通实测表
+  const coverPath = new URL(firstCover).pathname + new URL(firstCover).search;
+  for (const host of ["static-tw.baozimh.com", "as.baozimh.com",
+    "s1.bzcdn.net", "s2.bzcdn.net", "s1.baozicdn.com",
+    "s2.baozicdn.com", "as-rsa1-usla.baozicdn.com"]) {
+    try {
+      const r = await fetch(`https://${host}${coverPath}`, {
+        headers: { "User-Agent": "Mozilla/5.0", Referer: "https://cn.webmota.com/", Range: "bytes=0-1023" },
+        signal: AbortSignal.timeout(10000),
+      });
+      console.log(`封面互通 ${host}:`, r.status, r.headers.get("content-type"));
+      if (host === "as.baozimh.com" || host === "s1.bzcdn.net") {
+        check(`真实封面互通 ${host}`, r.status === 206 || r.status === 200);
+      }
+    } catch (e) {
+      console.log(`封面互通 ${host}: 失败 ${e.message}`);
+      if (host === "as.baozimh.com" || host === "s1.bzcdn.net") {
+        check(`真实封面互通 ${host}`, false);
+      }
+    }
+  }
 }
 
 try {
