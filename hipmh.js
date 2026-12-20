@@ -42,6 +42,12 @@
  *   任一页失败重试后仍失败则中文报错，不静默截断。
  * - 游客可读全部实测内容；章节接口 401/403（需登录/
  *   VIP）与 404 给中文说明，不静默空白。
+ * - v1.0.1：真机反馈 hip-tx-1 图床在用户 VPN 出口全章
+ *   超时。loadEp 返回前用首图 Range 探测候选图床
+ *   （错峰竞速、单图床 5 秒），选可达的改写整章域名
+ *   并记住（绑定图片线路设置）；手动选线路探测失败也
+ *   自动换。实测 tx-1/cf-1 同路径互通，s1 两图床对
+ *   tx 路径回 404，探测自动跳过。
  *
  * 未实现：账号登录、收藏同步、评论（漫读宿主暂未使用）。
  */
@@ -50,7 +56,7 @@ class Hipmh extends ComicSource {
 
     key = "hipmh"
 
-    version = "1.0.0"
+    version = "1.0.1"
 
     minAppVersion = "1.6.0"
 
@@ -588,20 +594,23 @@ class Hipmh extends ComicSource {
             // 每话混入 1 张噪声占位图，按官方算法定位剔除
             const noise = this.noiseIndex(data.order_id, data.sid, list.length)
             if (noise >= 0) list.splice(noise, 1)
-            const base = this.imageHostFor(data.line)
-            const images = []
+            const paths = []
             const seen = new Set()
             for (const p of list) {
-                const u = this.absoluteImage(p, base)
-                if (!u || seen.has(u)) continue
-                seen.add(u)
-                images.push(u)
+                const path = this.imagePath(p)
+                if (!path || seen.has(path)) continue
+                seen.add(path)
+                paths.push(path)
             }
-            if (!images.length) {
+            if (!paths.length) {
                 throw "这一话没有返回图片，可能是需要登录/VIP、"
                     + "已下架或站点改版"
             }
-            return { images }
+            // 返回前探测图床：首选图床在当前网络不可达时
+            // 自动换可达图床改写整章域名（宿主图片加载失败
+            // 不会回调源换线，必须在源内选好）
+            const host = await this.pickImageHost(paths[0], data.line)
+            return { images: paths.map((p) => host + p) }
         },
 
         // 封面/正文图带 Referer 与移动 UA（实测无防盗链，带上更稳）
@@ -705,21 +714,165 @@ class Hipmh extends ComicSource {
         }
     }
 
-    absoluteImage(u, base) {
+    // 图片条目 -> 路径（含 query），图床域名单独选
+    imagePath(u) {
         const s = this.trim(u)
         if (!s) return ""
-        if (s.startsWith("//")) return "https:" + s
-        if (/^https?:\/\//i.test(s)) return s
-        return base + (s.startsWith("/") ? s : "/" + s)
+        const m = /^(?:https?:)?\/\/[^/]+(\/.*)$/i.exec(s)
+        if (m) return m[1]
+        return s.startsWith("/") ? s : "/" + s
     }
 
-    imageHostFor(line) {
+    get selectedImageLine() {
         const picked = this.loadSetting("imageLine")
+        return (picked === "1" || picked === "2") ? picked : "auto"
+    }
+
+    // 章节 line/手动线路对应的首选图床
+    preferredImageHost(line) {
+        const picked = this.selectedImageLine
         if (picked === "1" || picked === "2") {
             return Hipmh.imageHosts[Number(picked)]
         }
-        const n = Number(line)
-        return Hipmh.imageHosts[n] || Hipmh.imageHosts[1]
+        return Hipmh.imageHosts[Number(line)] || Hipmh.imageHosts[1]
+    }
+
+    rememberedImageHost() {
+        const line = this.selectedImageLine
+        if (this._goodImageHost && this._goodImageFor === line) {
+            return this._goodImageHost
+        }
+        try {
+            const last = this.loadData("_last_good_image_host")
+            const lastFor = this.loadData("_last_good_image_host_for")
+            if (typeof last === "string"
+                && Object.values(Hipmh.imageHosts).includes(last)
+                && lastFor === line) {
+                return last
+            }
+        } catch (e) { /* 读不到就按首选探测 */ }
+        return ""
+    }
+
+    rememberImageHost(host) {
+        this._goodImageHost = host
+        this._goodImageFor = this.selectedImageLine
+        this._goodImageAt = Date.now()
+        try {
+            this.saveData("_last_good_image_host", host)
+            this.saveData("_last_good_image_host_for", this.selectedImageLine)
+        } catch (e) { /* 记不住不影响本次使用 */ }
+    }
+
+    // 候选顺序：记住的成功图床 > 首选（手动线路/章节 line）
+    // > 其余图床。手动选线路探测失败同样自动换
+    candidateImageHosts(line) {
+        return [...new Set([
+            this.rememberedImageHost(),
+            this.preferredImageHost(line),
+            Hipmh.imageHosts[1],
+            Hipmh.imageHosts[2],
+            Hipmh.imageHosts[9],
+            Hipmh.imageHosts["2s"],
+        ].filter(Boolean))]
+    }
+
+    // 单图床探测：首图 Range 1 字节判可达。200/206 且
+    // 是图片（或无类型头）且总长不是占位图才算通；
+    // 404 是该图床没这条路径，同样换下一个
+    async _probeImageHost(host, path, timeoutMs) {
+        let res
+        let timer
+        try {
+            res = await Promise.race([
+                Network.get(host + path, {
+                    "Referer": this.baseUrl + "/",
+                    "User-Agent": Hipmh.userAgent,
+                    "Range": "bytes=0-0",
+                }),
+                new Promise((_, reject) => {
+                    timer = setTimeout(() => reject(new Error(
+                        `连接超时（${Math.round(timeoutMs / 1000)} 秒无响应）`)),
+                        timeoutMs)
+                }),
+            ])
+        } catch (e) {
+            throw e instanceof Error ? e.message : String(e)
+        } finally {
+            clearTimeout(timer)
+        }
+        if (res.status !== 200 && res.status !== 206) {
+            throw `返回 HTTP ${res.status}`
+        }
+        const headers = {}
+        for (const [k, v] of Object.entries(res.headers || {})) {
+            headers[k.toLowerCase()] = String(v)
+        }
+        const type = headers["content-type"] || ""
+        if (type && !/^image\//i.test(type)) {
+            throw `返回的不是图片（${type}）`
+        }
+        const range = /\/(\d+)\s*$/.exec(headers["content-range"] || "")
+        const size = range ? Number(range[1])
+            : Number(headers["content-length"])
+                || (typeof res.body === "string" ? res.body.length : 0)
+        if (size > 0 && size <= 128) throw "返回的是占位小图"
+        return host
+    }
+
+    // 选图床：记住的成功图床 10 分钟内直接用不探测；
+    // 否则错峰竞速探测（首选立即发、2 秒没回来发下一个、
+    // 单图床 5 秒、总上限 12 秒），先通者胜并记住
+    async pickImageHost(firstPath, line) {
+        const hosts = this.candidateImageHosts(line)
+        if (this._goodImageHost === hosts[0]
+            && this._goodImageFor === this.selectedImageLine
+            && Date.now() - (this._goodImageAt || 0) < 10 * 60 * 1000) {
+            return hosts[0]
+        }
+        const deadline = Date.now() + 12000
+        const errors = []
+        const pending = new Map()
+        let started = 0
+        const startNext = () => {
+            if (started >= hosts.length) return false
+            const host = hosts[started++]
+            const remain = deadline - Date.now()
+            const p = this._probeImageHost(
+                host, firstPath, Math.max(1000, Math.min(5000, remain)))
+                .then(() => ({ ok: true }),
+                    (e) => ({ ok: false, error: String(e) }))
+            pending.set(host, p)
+            return true
+        }
+        startNext()
+        while (pending.size) {
+            const racers = [...pending.entries()].map(([host, p]) =>
+                p.then((r) => ({ host, ...r })))
+            if (started < hosts.length) {
+                racers.push(new Promise((resolve) =>
+                    setTimeout(() => resolve({ stagger: true }), 2000)))
+            }
+            const remain = deadline - Date.now()
+            if (remain <= 0) break
+            racers.push(new Promise((resolve) =>
+                setTimeout(() => resolve({ timeout: true }), remain)))
+            const r = await Promise.race(racers)
+            if (r.timeout) break
+            if (r.stagger) { startNext(); continue }
+            pending.delete(r.host)
+            if (r.ok) {
+                this.rememberImageHost(r.host)
+                return r.host
+            }
+            errors.push(`${r.host.replace("https://", "")} ${r.error}`)
+            if (!pending.size) startNext()
+        }
+        throw "嬉皮漫画图片加载失败：已自动尝试 "
+            + `${Math.max(started, 1)} 个图床均不可达`
+            + (errors.length ? `（${errors.join("；")}）` : "")
+            + "。多半是当前 VPN 出口拦截了图床，"
+            + "可换地区节点或关 VPN 后重试"
     }
 
     /* ---------- 章节 hid 与图片载荷解码（协议复现） ---------- */
@@ -939,12 +1092,12 @@ class Hipmh extends ComicSource {
             default: Hipmh.defaultApiHost,
         },
         imageLine: {
-            title: "图片线路",
+            title: "图片线路（不可达自动换图床）",
             type: "select",
             options: [
-                { value: "auto", text: "自动（按章节）" },
-                { value: "1", text: "线路1" },
-                { value: "2", text: "线路2" },
+                { value: "auto", text: "自动（探测选图床）" },
+                { value: "1", text: "线路1优先" },
+                { value: "2", text: "线路2优先" },
             ],
             default: "auto",
         },
