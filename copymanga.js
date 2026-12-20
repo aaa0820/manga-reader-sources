@@ -27,6 +27,19 @@
  *   存的是带 https:// 的值，不会被迁移）。当前域名连接失败/210/
  *   403/5xx/返回非 JSON 时自动换下一个域名重试（最多试 3 个），
  *   成功域名记下来后续请求直接用。
+ * - v1.0.2 热门/最近更新对齐 Mihon：分类页新增「热门」
+ *   （/api/v3/comics ordering=-popular 全站热度排序）与「最近更新」
+ *   （ordering=-datetime_updated 全站更新时间排序），分页 30。
+ *   发现页 homeIndex 的 hotComics 实测其实是最近更新前 12、
+ *   newComics 是最新入库前 12（与 Mihon 热门不是一回事），
+ *   分组改名为「最近更新」「最新入库」，不再叫热门/最新以免混淆。
+ * - v1.0.2 阅读页占位图修复：实测 chapter2 在 region=1 且
+ *   request_id 为空时只返回 1 张 support_app 占位图（request_id
+ *   获取失败被缓存为空时就会中招，列表/详情不受影响）；region=0
+ *   不带 request_id 或 region=1 带真实 request_id 都返回真图。
+ *   阅读页改为固定 region=0 请求（不依赖 marketing 的
+ *   request_id），识别到占位/空图片自动换域名重试，全失败再
+ *   强制刷新 request_id 走原线路兜底。
  * - key 沿用官方源的 "copy_manga"：从官方源换到本源时，书架里已有的书、
  *   阅读进度和源设置按 key 匹配，不会丢；代价是两个源不能同时装（后装的
  *   会作为更新替换先装的）。
@@ -38,7 +51,7 @@ class CopyManga extends ComicSource {
 
     key = "copy_manga"
 
-    version = "1.0.1"
+    version = "1.0.2"
 
     minAppVersion = "1.6.0"
 
@@ -213,7 +226,7 @@ class CopyManga extends ComicSource {
         return v
     }
 
-    headersFor(host) {
+    headersFor(host, regionOverride) {
         const now = new Date()
         const pad = (n) => String(n).padStart(2, "0")
         const ts = String(Math.floor(now.getTime() / 1000))
@@ -248,7 +261,7 @@ class CopyManga extends ComicSource {
             }),
             "pseudoid": this._persisted("_pseudoid", () => rand(16)),
             "Accept": "application/json",
-            "region": this.regionFor(host),
+            "region": regionOverride != null ? String(regionOverride) : this.regionFor(host),
             "authorization": "Token",
             "umstring": "b4c89ca4104ea9a97750314d791520ac",
             "x-auth-timestamp": ts,
@@ -262,13 +275,14 @@ class CopyManga extends ComicSource {
 
     // 大陆线路（region=1）时接口要求带 request_id；海外线路不需要。
     // 60 秒内复用同一个，避免每个请求都多打一次。
-    async requestId() {
-        if (this.region === "0") return ""
+    async requestId(force) {
+        if (!force && this.region === "0") return ""
         const cache = this._reqIdCache || (this._reqIdCache = { value: "", at: 0 })
-        if (cache.value && Date.now() - cache.at < 60000) return cache.value
+        if (!force && cache.value && Date.now() - cache.at < 60000) return cache.value
         // 失败也缓存 60 秒，且最多等 4 秒：这个 marketing 接口挂住时
-        // 不能拖住详情页（实测无 request_id 详情也能正常返回）
-        if (cache.failedAt && Date.now() - cache.failedAt < 60000) return ""
+        // 不能拖住详情页（实测无 request_id 详情也能正常返回）。
+        // force 时绕过失败缓存重新拿（阅读页兜底用，见 loadEp）
+        if (!force && cache.failedAt && Date.now() - cache.failedAt < 60000) return ""
         try {
             const res = await Promise.race([
                 Network.get(
@@ -294,8 +308,12 @@ class CopyManga extends ComicSource {
     /* ---------- 通用请求与报错 ---------- */
 
     // deadline 为可选截止时间戳（详情加载用）：已过截止就不再发请求，
-    // 避免用户已看到超时报错、源还在后台继续刷章节页加重限流
-    async getJson(path, deadline) {
+    // 避免用户已看到超时报错、源还在后台继续刷章节页加重限流。
+    // options.region 强制本次请求的 region 头（阅读页用，见 loadEp）；
+    // options.validate(results) 返回错误字符串时视为该域名失败、
+    // 换下一个域名重试（阅读页占位图识别用），返回空表示接受
+    async getJson(path, deadline, options) {
+        const opts = options || {}
         // 当前域名连接失败/210/403/5xx/返回非 JSON 时自动换下一个
         // 域名重试（最多 3 个）。注意宿主的串行队列+210 长等待重试
         // 只对 api.copy2000.online 生效，其它域名 210 立即返回，
@@ -310,7 +328,8 @@ class CopyManga extends ComicSource {
             }
             let res
             try {
-                res = await Network.get("https://" + host + path, this.headersFor(host))
+                res = await Network.get("https://" + host + path,
+                    this.headersFor(host, opts.region))
             } catch (e) {
                 // 连接被掐/超时，或宿主 210 等待重试后仍限流抛的中文错误
                 lastError = e instanceof Error ? e.message : String(e)
@@ -346,6 +365,13 @@ class CopyManga extends ComicSource {
                 const msg = data && typeof data.message === "string" ? data.message : ""
                 throw "拷贝漫画返回了空数据" + (msg ? `（站点提示：${msg}）` : "")
                     + "。可能是内容已下架、需要登录，或当前网络地区被限制"
+            }
+            if (opts.validate) {
+                const invalid = opts.validate(data.results)
+                if (invalid) {
+                    lastError = invalid
+                    continue
+                }
             }
             // 成功：记下生效域名，后续请求（章节分页等）直接用它，
             // 并持久化为下次的优先候选
@@ -397,8 +423,8 @@ class CopyManga extends ComicSource {
                 const r = await this.getJson("/api/v3/h5/homeIndex")
                 const sections = [
                     ["推荐", r.recComics && r.recComics.list],
-                    ["热门", r.hotComics],
-                    ["最新", r.newComics],
+                    ["最近更新", r.hotComics],
+                    ["最新入库", r.newComics],
                     ["完结", r.finishComics && r.finishComics.list],
                     ["今日排行", r.rankDayComics && r.rankDayComics.list],
                     ["本周排行", r.rankWeekComics && r.rankWeekComics.list],
@@ -427,8 +453,8 @@ class CopyManga extends ComicSource {
             {
                 name: "拷贝漫画",
                 type: "fixed",
-                categories: ["排行"],
-                categoryParams: ["ranking"],
+                categories: ["热门", "最近更新", "排行"],
+                categoryParams: ["popular", "latest", "ranking"],
                 itemType: "category",
             },
             {
@@ -446,7 +472,13 @@ class CopyManga extends ComicSource {
             const offset = (Math.max(1, page) - 1) * 30
             const opts = Array.isArray(options) ? options : []
             let path
-            if (category === "排行" || param === "ranking") {
+            if (category === "热门" || param === "popular") {
+                // 与 Mihon 截图「热门」一致：全站热度排序（非首页推荐位）
+                path = `/api/v3/comics?limit=30&offset=${offset}&ordering=-popular&_update=true`
+            } else if (category === "最近更新" || param === "latest") {
+                // 与 Mihon「最近更新」一致：全站按更新时间倒序
+                path = `/api/v3/comics?limit=30&offset=${offset}&ordering=-datetime_updated&_update=true`
+            } else if (category === "排行" || param === "ranking") {
                 const audience = opts[0] === "female" ? "female" : "male"
                 const dateType = ["day", "week", "month", "total"].includes(opts[1]) ? opts[1] : "day"
                 path = `/api/v3/ranks?limit=30&offset=${offset}&_update=true&type=1`
@@ -572,11 +604,42 @@ class CopyManga extends ComicSource {
 
 
         loadEp: async (comicId, epId) => {
-            const reqId = await this.requestId()
-            const r = await this.getJson(
-                `/api/v3/comic/${encodeURIComponent(comicId)}/chapter2/${encodeURIComponent(epId)}`
-                + `?in_mainland=true&request_id=${encodeURIComponent(reqId)}`
-            )
+            // 实测：chapter2 在 region=1 且 request_id 为空时只返回
+            // 1 张 support_app 占位图（request_id 获取失败被缓存为
+            // 空时中招）；region=0 不带 request_id、或 region=1 带
+            // 真实 request_id 都返回真图。阅读页固定 region=0，
+            // 不依赖 marketing 的 request_id；返回占位/空图片时
+            // getJson 自动换域名重试，全失败再强制刷新 request_id
+            // 走原线路（域名配对 region）兜底一次
+            const basePath = `/api/v3/comic/${encodeURIComponent(comicId)}`
+                + `/chapter2/${encodeURIComponent(epId)}?in_mainland=true`
+            const validate = (results) => {
+                const contents = results && results.chapter
+                    && Array.isArray(results.chapter.contents)
+                    ? results.chapter.contents : []
+                const urls = contents.map((item) => item && item.url).filter(Boolean)
+                if (!urls.length) {
+                    return "这一章没有返回图片，可能是付费/需要登录、已下架，或站点改版"
+                }
+                // 占位图特征：全部图片都是 support_app（正常单页
+                // 章节是真图 URL，不会被误杀）
+                if (urls.every((u) => /support_app/i.test(u))) {
+                    return "拷贝漫画只返回了占位图（support_app），"
+                        + "多为当前线路/地区限制，已自动换域名重试"
+                }
+                return ""
+            }
+            let r
+            try {
+                r = await this.getJson(basePath + "&request_id=", null,
+                    { region: "0", validate })
+            } catch (firstError) {
+                const reqId = await this.requestId(true)
+                if (!reqId) throw firstError
+                r = await this.getJson(
+                    basePath + `&request_id=${encodeURIComponent(reqId)}`,
+                    null, { validate })
+            }
             const chapter = r.chapter || {}
             const contents = Array.isArray(chapter.contents) ? chapter.contents : []
             let urls = contents.map((item) => item && item.url).filter(Boolean)
