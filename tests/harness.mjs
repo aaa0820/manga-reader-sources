@@ -339,6 +339,78 @@ async function runMock() {
   delete storedSettings.base_url;
   delete storedData._last_good_host;
 
+  // v1.0.3：旧默认裸域名存值补同值 select 选项（value 与 option 对齐，
+  // 显示已迁移的 copy5000），避免宿主下拉显示/点击异常
+  storedSettings.base_url = "api.copy2000.online";
+  storedSettings.region = "0";
+  const legacySel = loadSource();
+  check("旧默认存值 select 选项对齐",
+    legacySel.settings.base_url.options[0].value === "api.copy2000.online"
+    && legacySel.settings.base_url.options[0].text.includes("copy5000")
+    && legacySel.apiUrl === "https://api.copy5000.com",
+    legacySel.settings.base_url.options[0].text);
+  delete storedSettings.base_url;
+  delete storedSettings.region;
+
+  // v1.0.3：详情空数据自愈（真机 VPN 出口：copy5000+region1 返回
+  // HTTP 200/message=请求成功但 results=null）——同域名切 region0
+  // 重试成功，且详情不再先取 marketing request_id
+  delete storedData._last_good_host;
+  storedSettings.base_url = "api.copy2000.online"; // 用户旧设置原样
+  storedSettings.region = "0";
+  const heal = loadSource();
+  const healReqs = [];
+  mockHandler = (url, headers) => {
+    healReqs.push(`${new URL(url).hostname}/r${headers.region}`);
+    if (url.includes("marketing.aiacgn.com")) {
+      return { status: 500, body: {} }; // 详情不应再依赖它
+    }
+    if (url.includes("/comic2/")) {
+      if (headers.region === "1") {
+        return { body: { code: 200, message: "请求成功", results: null } };
+      }
+      return { body: { results: {
+        comic: { name: "自愈漫画", author: [], theme: [], uuid: "u-heal" },
+        groups: { default: { name: "默认", path_word: "default" } },
+      } } };
+    }
+    if (url.includes("/group/default/chapters")) {
+      return { body: { results: {
+        list: [{ uuid: "ep1", name: "第1话" }], total: 1 } } };
+    }
+    return { status: 404, body: {} };
+  };
+  const healDetail = await heal.comic.loadInfo("heal1");
+  check("详情空数据切 region 自愈（旧设置升级路径）",
+    healDetail.title === "自愈漫画"
+    && healReqs.join(",") === "api.copy5000.com/r1,api.copy5000.com/r0,api.copy5000.com/r0",
+    healReqs.join(" -> "));
+  delete storedSettings.base_url;
+  delete storedSettings.region;
+  delete storedData._last_good_host;
+
+  // v1.0.3：单请求超时竞速——首选域名挂住时不等宿主长重试，
+  // 超时即换下一个域名
+  storedSettings.base_url = "api.copy5000.com";
+  const tmo = loadSource();
+  tmo.requestTimeoutMs = 60;
+  const tmoHosts = [];
+  mockHandler = (url) => {
+    tmoHosts.push(new URL(url).hostname);
+    if (url.includes("api.copy5000.com")) {
+      return { delay: 400, body: { results: { list: [], total: 0 } } };
+    }
+    return { body: { results: { list: [comicItem(11)], total: 1 } } };
+  };
+  const tmoT0 = Date.now();
+  const tmoSearch = await tmo.search.load("漫画", [""], 1);
+  check("单请求超时换域名",
+    tmoSearch.comics.length === 1 && Date.now() - tmoT0 < 350
+    && tmoHosts.join(",") === "api.copy5000.com,api.copy4000.com",
+    `${Date.now() - tmoT0}ms ${tmoHosts.join(" -> ")}`);
+  delete storedSettings.base_url;
+  delete storedData._last_good_host;
+
   // v1.0.1：详情截止——接口慢于截止时快速抛中文超时，且不再发章节请求
   const slow = loadSource();
   slow.infoTimeoutMs = 60;
