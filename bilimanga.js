@@ -37,8 +37,10 @@
  * - 正文图在 i.motiezw.com（/img/{hash}.avif 为主，
  *   只有 AVIF 一种格式，设备解不了 AVIF 时源内无解），
  *   无其它同路径互通图床（img/pic/cdn.motiezw.com
- *   实测断连）；图片请求缺 Accept-Language 必 403
- *   （Cloudflare 拦截页），防盗链头必须带全。封面在
+ *   实测断连，站点域名 /img/ 路径 404）；图片请求
+ *   Accept-Language 不含 zh 必 403（Cloudflare 拦截页，
+ *   2026-12-20 矩阵实测），真机带 zh 仍 403 时探测
+ *   自动换 4 套 headers 组合重试并记住胜出组合。封面在
  *   站点域名 /files/cartoon/image/...（各域名同路径
  *   互通 206）或 i.motiezw.com/cover/...。
  * - 搜索：POST /search.html + searchkey，提交前走
@@ -90,7 +92,7 @@ class BiliManga extends ComicSource {
 
     key = "bilimanga"
 
-    version = "1.0.0"
+    version = "1.0.1"
 
     minAppVersion = "1.6.0"
 
@@ -212,18 +214,90 @@ class BiliManga extends ComicSource {
         }
     }
 
-    imageHeaders(referer) {
-        return {
-            "User-Agent": BiliManga.userAgent,
+    // 图片 headers 组合：图床 i.motiezw.com 在 Cloudflare 后，
+    // Accept-Language 不含 zh 必 403（2026-12-20 本机矩阵实测：
+    // 无 AL / en / ja / * 均 403，zh/zh-TW/zh-CN/zh-Hans 等均
+    // 206；Referer/UA/sec-ch-ua/Accept/Range/Cookie 缺失均不
+    // 影响）。真机带 zh-TW 仍 403，多半是 VPN 出口 IP 被图床
+    // 规则拦（主站页面正常），故探测遇 403 自动换组合重试
+    // （语言/UA/Referer/Cookie/sec-fetch 形态各异），胜出组合
+    // 记住并用于正文/封面实际加载，不直接报错让用户换节点。
+    imageHeaderCombos(referer) {
+        const ref = referer || this.baseUrl + "/"
+        const chapterPath = (() => {
+            try { return new URL(ref).pathname } catch (e) { return "/" }
+        })()
+        const common = {
             "Accept": "image/avif,image/webp,image/apng,"
                 + "image/svg+xml,image/*,*/*;q=0.8",
-            // 缺 Accept-Language 图片必 403（实测），不能省
-            "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
-            "sec-ch-ua": "\"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"",
-            "sec-ch-ua-mobile": "?1",
-            "sec-ch-ua-platform": "\"Android\"",
-            "Referer": referer || this.baseUrl + "/",
+            "Sec-Fetch-Dest": "image",
+            "Sec-Fetch-Mode": "no-cors",
+            "Sec-Fetch-Site": "cross-site",
         }
+        return [
+            { // 0：移动 UA + zh-TW + 章节 Referer + night cookie
+                ...common,
+                "User-Agent": BiliManga.userAgent,
+                "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+                "sec-ch-ua": "\"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"",
+                "sec-ch-ua-mobile": "?1",
+                "sec-ch-ua-platform": "\"Android\"",
+                "Referer": ref,
+                "Cookie": "night=1",
+            },
+            { // 1：桌面 UA + zh-CN + 站点根 Referer
+                ...common,
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    + "Chrome/131.0.0.0 Safari/537.36",
+                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                "sec-ch-ua": "\"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"",
+                "sec-ch-ua-mobile": "?0",
+                "sec-ch-ua-platform": "\"Windows\"",
+                "Referer": this.baseUrl + "/",
+                "Cookie": "night=1",
+            },
+            { // 2：移动 UA + zh-Hans-CN + bilicomic 章节 Referer
+                ...common,
+                "User-Agent": BiliManga.userAgent,
+                "Accept-Language": "zh-Hans-CN,zh;q=0.9",
+                "Referer": "https://www.bilicomic.net" + chapterPath,
+                "Cookie": "night=0",
+            },
+            { // 3：极简头 + zh（排除 sec-* 形态触发规则）
+                "User-Agent": BiliManga.userAgent,
+                "Accept": "*/*",
+                "Accept-Language": "zh",
+                "Referer": this.baseUrl + "/",
+            },
+        ]
+    }
+
+    rememberedImageCombo() {
+        if (Number.isInteger(this._goodImageCombo)) {
+            return this._goodImageCombo
+        }
+        try {
+            const last = Number(this.loadData("_last_good_image_combo"))
+            if (Number.isInteger(last) && last >= 0 && last < 4) {
+                return last
+            }
+        } catch (e) { /* 读不到就用默认组合 */ }
+        return 0
+    }
+
+    rememberImageCombo(combo) {
+        this._goodImageCombo = combo
+        try {
+            this.saveData("_last_good_image_combo", combo)
+        } catch (e) { /* 记不住不影响本次使用 */ }
+    }
+
+    imageHeaders(referer, combo) {
+        const combos = this.imageHeaderCombos(referer)
+        const idx = Number.isInteger(combo)
+            ? combo : this.rememberedImageCombo()
+        return combos[idx] || combos[0]
     }
 
     /* ---------- cookie（合并写，避免宿主整罐替换） ---------- */
@@ -484,14 +558,14 @@ class BiliManga extends ComicSource {
     // 单域名/图床大 Range 探测：下完前 256KB 并按吞吐
     // 估算整图耗时，太慢判不可用（小请求通不代表整图
     // 下得动，hipmh 1.0.2 教训）
-    async _probeImage(url, referer, timeoutMs) {
+    async _probeImage(url, referer, timeoutMs, combo) {
         let res
         let timer
         const startedAt = Date.now()
         try {
             res = await Promise.race([
                 Network.get(url, {
-                    ...this.imageHeaders(referer),
+                    ...this.imageHeaders(referer, combo),
                     "Range": "bytes=0-" + (BiliManga.probeBytes - 1),
                 }),
                 new Promise((_, reject) => {
@@ -1523,7 +1597,9 @@ class BiliManga extends ComicSource {
 
     // 返回前大 Range 同时竞速探测候选图床（原图床 +
     // i.motiezw.com），谁先下完校验量谁胜并记住、改写
-    // 整章域名；全失败中文报错带原因，不返回下不动的图
+    // 整章域名。遇 403 自动换 headers 组合重试（见
+    // imageHeaderCombos），胜出组合记住供正文加载用；
+    // 全失败中文报错带原因，不返回下不动的图。
     async probeAndRewriteImages(images, comicId, chapterId) {
         const parts = images.map((u) => this.splitImage(u))
         const first = parts.find(Boolean)
@@ -1543,39 +1619,50 @@ class BiliManga extends ComicSource {
         }
         const referer = this.baseUrl + "/read/" + comicId
             + "/" + chapterId + ".html"
-        const deadline = Date.now() + 10000
+        const comboOrder = [...new Set([
+            this.rememberedImageCombo(), 0, 1, 2, 3])]
         const errors = []
-        const pending = new Map()
-        for (const host of hosts) {
-            const remain = deadline - Date.now()
-            const p = this._probeImage(
-                "https://" + host + first.pathQuery, referer,
-                Math.max(1000, Math.min(8000, remain)))
-                .then(() => ({ ok: true }),
-                    (e) => ({ ok: false, error: String(e) }))
-            pending.set(host, p)
-        }
-        while (pending.size) {
-            const racers = [...pending.entries()].map(([host, p]) =>
-                p.then((r) => ({ host, ...r })))
-            const remain = deadline - Date.now()
-            if (remain <= 0) break
-            racers.push(new Promise((resolve) =>
-                setTimeout(() => resolve({ timeout: true }), remain)))
-            const r = await Promise.race(racers)
-            if (r.timeout) break
-            pending.delete(r.host)
-            if (r.ok) {
-                this.rememberImageHost(r.host)
-                return images.map((url, i) => parts[i]
-                    ? "https://" + r.host + parts[i].pathQuery : url)
+        let combosTried = 0
+        for (const combo of comboOrder) {
+            combosTried++
+            const deadline = Date.now() + 10000
+            const pending = new Map()
+            for (const host of hosts) {
+                const remain = deadline - Date.now()
+                const p = this._probeImage(
+                    "https://" + host + first.pathQuery, referer,
+                    Math.max(1000, Math.min(8000, remain)), combo)
+                    .then(() => ({ ok: true }),
+                        (e) => ({ ok: false, error: String(e) }))
+                pending.set(host, p)
             }
-            errors.push(r.host + " " + r.error)
+            let saw403 = false
+            while (pending.size) {
+                const racers = [...pending.entries()].map(([host, p]) =>
+                    p.then((r) => ({ host, ...r })))
+                const remain = deadline - Date.now()
+                if (remain <= 0) break
+                racers.push(new Promise((resolve) =>
+                    setTimeout(() => resolve({ timeout: true }), remain)))
+                const r = await Promise.race(racers)
+                if (r.timeout) break
+                pending.delete(r.host)
+                if (r.ok) {
+                    this.rememberImageHost(r.host)
+                    this.rememberImageCombo(combo)
+                    return images.map((url, i) => parts[i]
+                        ? "https://" + r.host + parts[i].pathQuery : url)
+                }
+                if (/HTTP 403/.test(r.error)) saw403 = true
+                errors.push(r.host + " 组合" + combo + " " + r.error)
+            }
+            // 非 403（超时/5xx/太慢）换 headers 没用，不空转
+            if (!saw403) break
         }
         throw "哔哩漫画图片加载失败：已自动尝试 " + hosts.length
-            + " 个图床均不可用"
+            + " 个图床、" + combosTried + " 套请求头组合均不可用"
             + (errors.length ? "（" + errors.join("；") + "）" : "")
-            + "。多半是当前 VPN 出口拦截或拖慢了图床，"
+            + "。多半是当前 VPN 出口被图床拦截，"
             + "可换地区节点或关 VPN 后重试"
     }
 
