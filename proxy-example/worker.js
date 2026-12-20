@@ -21,6 +21,10 @@
  * - 自定义域名 403 而 workers.dev 地址正常：自己
  *   zone 的 Bot Fight/WAF 拦了当前出口，改填
  *   workers.dev 地址或关该子域名的 Bot 规则。
+ * - Range 探测能过、整图 GET 403（真机实测）：客户
+ *   端无 Range 时本脚本向图床合成 Range: bytes=0-
+ *   取整图，再把上游 206 转回 200 给客户端；403/404
+ *   不进缓存，避免一次拦截被缓存成持续 403。
  *
  * 安全：只转发下面白名单域名（哔哩图床 + 站点封面
  * 域名）的 https 图片请求，其它一律 403，防 SSRF 与
@@ -78,6 +82,18 @@ function allowed(url) {
     && ALLOWED_HOSTS.has(url.hostname.toLowerCase());
 }
 
+// 403/404 不缓存：一次出口拦截若被缓存，之后同一张图
+// 会持续回缓存的 403，换节点/放行后也恢复不了。
+const CF_CACHE = {
+  cacheEverything: true,
+  cacheTtlByStatus: {
+    "200-206": 86400,
+    "403": 0,
+    "404": 0,
+    "500-599": 0,
+  },
+};
+
 async function fetchUpstream(request, url, combo) {
   const headers = new Headers(combo);
   headers.set("Accept",
@@ -85,13 +101,17 @@ async function fetchUpstream(request, url, combo) {
   headers.set("Sec-Fetch-Dest", "image");
   headers.set("Sec-Fetch-Mode", "no-cors");
   headers.set("Sec-Fetch-Site", "cross-site");
+  // 真机实测：Range 探测经代理能过、整图 GET 被 403。
+  // 客户端无 Range 时合成 bytes=0- 向图床取整图，
+  // 回客户端时再把 206 转 200（见下方响应处理）；
+  // 客户端自带 Range 时原样透传。
   const range = request.headers.get("Range");
-  if (range) headers.set("Range", range);
+  headers.set("Range", range || "bytes=0-");
   let upstream = await fetch(url.toString(), {
     method: request.method,
     headers,
     redirect: "manual",
-    cf: { cacheEverything: true, cacheTtl: 86400 },
+    cf: CF_CACHE,
   });
   // 不跟随跳转到白名单外域名
   if (upstream.status >= 300 && upstream.status < 400) {
@@ -106,7 +126,7 @@ async function fetchUpstream(request, url, combo) {
       method: request.method,
       headers,
       redirect: "manual",
-      cf: { cacheEverything: true, cacheTtl: 86400 },
+      cf: CF_CACHE,
     });
   }
   return upstream;
@@ -160,6 +180,7 @@ export default {
           status: upstream.status,
           headers: {
             "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "no-store",
             "X-Imgproxy-Upstream-Status": String(upstream.status),
             "X-Imgproxy-Colo": colo,
           },
@@ -174,8 +195,25 @@ export default {
     }
     out.set("Cache-Control", "public, max-age=86400");
     out.set("Access-Control-Allow-Origin", "*");
+
+    // 合成 Range 取回的整图：上游 206 且 content-range
+    // 覆盖全长时转回 200，content-length 用总长，去掉
+    // content-range/accept-ranges，免得客户端按分片
+    // 响应处理整图。客户端自带 Range 的 206 原样透传；
+    // 上游没给全长（分片被截断）时也原样透传不冒充整图。
+    let status = upstream.status;
+    if (!request.headers.get("Range") && status === 206) {
+      const match = /^bytes 0-(\d+)\/(\d+)$/.exec(
+        (upstream.headers.get("content-range") || "").trim());
+      if (match && Number(match[1]) === Number(match[2]) - 1) {
+        status = 200;
+        out.set("content-length", match[2]);
+        out.delete("content-range");
+        out.delete("accept-ranges");
+      }
+    }
     return new Response(upstream.body, {
-      status: upstream.status,
+      status,
       headers: out,
     });
   },
