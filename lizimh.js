@@ -40,7 +40,13 @@
  *   走官方 POST /app/api/user/login（JSON email/pwd，
  *   签名路径同其他接口）换 token 存本机 saveData，
  *   chapter/v3 自动带；token 过期/401 且存了账号密码时
- *   自动重登一次。密码只存本机源设置、只发给 HTTPS API
+ *   自动重登一次。登录不等于解锁：官方账号另有每日广告
+ *   任务解锁（前2次各30分钟、第3次当天全天），未解锁时
+ *   chapter/v3 仍拒绝（实测无/假 token 一律 401，真机
+ *   已登录未解锁回 HTTP 400 业务拒绝；上游源亦注明仍受
+ *   服务器账号权限限制）；400 带服务器 msg 直接报业务
+ *   拒绝，不换入口、不走 TXT 恢复、不误导关 VPN。本源
+ *   不伪造广告完成，只给准确中文提示。密码只存本机源设置、只发给 HTTPS API
  *   入口（上游源用的 HTTP 登录入口不用，避免明文传密码；
  *   HTTPS 入口实测错误账号返回 code 400「用户不存在」）。
  *   手填 authToken 保留兜底（jwt:/Bearer 前缀兼容）。
@@ -52,7 +58,7 @@ class Lizimh extends ComicSource {
 
     key = "lizimh"
 
-    version = "1.0.1"
+    version = "1.0.2"
 
     minAppVersion = "1.6.0"
 
@@ -322,15 +328,43 @@ class Lizimh extends ComicSource {
             throw { message: `入口 ${base} 返回了无效响应`, fatal: false }
         }
         if (res.status === 401) {
+            let serverMsg = ""
+            try {
+                const j = JSON.parse(res.body)
+                if (j && j.msg) serverMsg = `（服务器提示：${j.msg}）`
+            } catch (e) { /* 非 JSON 就不带提示 */ }
             throw {
-                message: "栗子接口返回 401（无权限）：该内容需要登录，"
-                    + "或源设置里的官方登录凭证已失效",
+                message: "栗子接口返回 401（无权限）" + serverMsg
+                    + "：未登录、登录凭证失效，或账号今日未完成"
+                    + "广告任务解锁，都会被拒绝",
                 fatal: true,
             }
         }
         if (res.status !== 200) {
+            // 带服务器 msg：业务拒绝的 msg 是定位关键，不能丢。
+            // HTTP 400 是业务拒绝（实测：无 token/假 token/坏签名/
+            // 坏章节 id 一律先回 401，400 只在 token 通过鉴权后
+            // 出现，如账号今日未完成广告任务解锁），换入口、走
+            // TXT 恢复都没用，直接 fatal，不要误导关 VPN。
+            let serverMsg = ""
+            let serverCode = null
+            try {
+                const j = JSON.parse(res.body)
+                if (j && j.msg) serverMsg = String(j.msg).slice(0, 80)
+                if (j && j.code != null) serverCode = j.code
+            } catch (e) { /* 非 JSON 就不带提示 */ }
+            if (res.status === 400) {
+                throw {
+                    message: "栗子接口业务拒绝（HTTP 400"
+                        + (serverCode != null ? `，code ${serverCode}` : "")
+                        + (serverMsg ? `，服务器提示：${serverMsg}` : "")
+                        + "）",
+                    fatal: true,
+                }
+            }
             throw {
                 message: `入口 ${base} 返回 HTTP ${res.status}`
+                    + (serverMsg ? `（服务器提示：${serverMsg}）` : "")
                     + (res.status === 403 || res.status === 429
                         ? "（多为限流或当前网络地区限制）" : ""),
                 fatal: false,
@@ -816,6 +850,7 @@ class Lizimh extends ComicSource {
             // 本章必须登录时，先自动登录再取清单
             let officialError = ""
             let token = this.authToken()
+            const hadToken = !!token
             if (!token && needsLogin && this.hasCredentials()) {
                 try { token = await this.login() } catch (e) {
                     officialError = e instanceof Error ? e.message : String(e)
@@ -844,10 +879,40 @@ class Lizimh extends ComicSource {
             }
             // 游客路径：旧格式章节按封面目录序号探测
             if (needsLogin) {
+                if ((hadToken || token)
+                    && /HTTP 400|业务拒绝/.test(officialError)) {
+                    // 已登录且 token 已通过鉴权（无/假 token 实测
+                    // 一律 401），400 是业务拒绝：多半账号今日未
+                    // 完成广告任务解锁，或该章需 VIP/付费。不是
+                    // 网络问题，别误导关 VPN/换节点
+                    throw "栗子账号今日未解锁：已登录，官方接口业务"
+                        + "拒绝这一章。登录不等于解锁，请先在官方"
+                        + " App 任务中心完成广告任务（前2次各解锁"
+                        + "30分钟，第3次解锁当天全天），等奖励到账"
+                        + "后回漫读重读这一章；若已解锁仍被拒绝，"
+                        + "可能是该章需 VIP/付费，或把下面服务器"
+                        + "提示截图反馈。旧章节游客可直接读"
+                        + (officialError
+                            ? `。失败原因：${officialError}` : "")
+                }
+                if ((hadToken || token)
+                    && Lizimh.isAuthError(officialError)) {
+                    // 已登录（且存了账号密码时已自动重登过）仍
+                    // 401：多半不是凭证问题，而是账号今日未
+                    // 解锁，别再误导用户重填凭证
+                    throw "栗子账号今日未解锁：已登录仍被官方接口"
+                        + "拒绝（401）。登录不等于解锁，请先在官方"
+                        + " App 任务中心完成广告任务（前2次各解锁"
+                        + "30分钟，第3次解锁当天全天），等奖励到账"
+                        + "后回漫读重读这一章；旧章节游客可直接读"
+                        + (officialError
+                            ? `。失败原因：${officialError}` : "")
+                }
                 throw "这一章是新版图片格式，游客拿不到整章图片清单"
                     + "（官方接口返回 401）。请在源设置里填栗子官方"
-                    + "邮箱和密码并点「登录」（或手填 authToken 凭证）"
-                    + "后再读，或先读旧章节"
+                    + "邮箱和密码并点「登录」（或手填 authToken 凭证）；"
+                    + "注意登录后还要在官方 App 完成当日广告任务解锁"
+                    + "才能读新章，或先读旧章节"
                     + (officialError ? `。失败原因：${officialError}` : "")
             }
             const images = await this.probePages(match[1], match[3])
@@ -885,7 +950,9 @@ class Lizimh extends ComicSource {
     }
 
     static isAuthError(message) {
-        return /401|无权限|凭证已失效|登录已过期|未登录/.test(
+        // 只认 401 鉴权失败才自动重登；400 业务拒绝（未解锁等）
+        // 服务器 msg 可能带「无权限」字样，重登也没用，不能误触发
+        return /401|凭证已失效|登录已过期/.test(
             String(message || ""))
     }
 
@@ -1394,7 +1461,8 @@ class Lizimh extends ComicSource {
             type: "input",
             default: "",
             description: "新版章节需登录：填官方邮箱和密码后点"
-                + "「登录栗子账号」，之后自动保持登录、过期自动重登。",
+                + "「登录栗子账号」，之后自动保持登录、过期自动重登。"
+                + "登录不等于解锁，还需在官方 App 完成当日广告任务。",
         },
         accountPassword: {
             title: "栗子官方密码（选填）",
