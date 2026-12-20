@@ -75,7 +75,7 @@ class CopyManga extends ComicSource {
 
     key = "copy_manga"
 
-    version = "1.0.4"
+    version = "1.0.5"
 
     minAppVersion = "1.6.0"
 
@@ -540,7 +540,6 @@ class CopyManga extends ComicSource {
             load: async () => {
                 const r = await this.getJson("/api/v3/h5/homeIndex")
                 const sections = [
-                    ["推荐", r.recComics && r.recComics.list],
                     ["最近更新", r.hotComics],
                     ["最新入库", r.newComics],
                     ["完结", r.finishComics && r.finishComics.list],
