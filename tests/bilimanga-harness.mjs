@@ -334,6 +334,10 @@ const probeOk = {
     "content-range": "bytes 0-262143/524288",
   },
 };
+const desktopPage = `<html><head><title>甲漫画 第1话</title></head><body>
+  <div id="acontentz"><center class="center-note">抱歉，章節不支持桌面電腦端瀏覽器顯示～</center></div>
+  <script>ReadParams={url_previous:'',url_next:'/read/1601/132013.html',mangaid:'1601',chapterid:'132012',chapterisvip:'0'}</script>
+  </body></html>`;
 const errorPage = (msg) => `<html><head><title>錯誤_嗶哩漫畫</title></head>
   <body><div class="aui-ver-form">${msg}<br><br>請 <a class="btn0" href="javascript:history.back(1)">返 回</a></div></body></html>`;
 
@@ -400,7 +404,7 @@ async function mockTests() {
   mockHandler = baseMock;
   const src = loadSource();
   check("key/version/isAdult", src.key === "bilimanga"
-    && src.version === "1.0.3" && src.isAdult === true);
+    && src.version === "1.0.4" && src.isAdult === true);
   check("night cookie 已种", Object.values(cookieJar).flat()
     .some((c) => c.name === "night" && c.value === "0"));
 
@@ -498,6 +502,8 @@ async function mockTests() {
   check("防盗链头", !!thumb.headers.Referer
     && !!image.headers["Accept-Language"]
     && image.headers.Referer.includes("/read/1601/132012.html"));
+  check("直连正文不带Range", !("Range" in image.headers)
+    && !("Range" in thumb.headers));
   const thumbOther = await src.comic.onThumbnailLoad(
     "https://i.motiezw.com/cover/1601/2889218.jpg");
   check("motiezw封面不探测改写",
@@ -608,6 +614,49 @@ async function mockTests() {
     h.url.includes("i.motiezw.com")
     && h.headers?.Cookie === "night=1"));
 
+  // 阅读页桌面提示重试：活跃域名(bilicomic)回桌面页、
+  // www 显式 night cookie 出图 -> 成功且记住 www
+  resetState();
+  storedData._last_good_domain = "www.bilicomic.net";
+  storedData._last_good_domain_for = "www.bilimanga.net";
+  mockHandler = (url, headers, method, data) => {
+    const u = new URL(url);
+    if (u.pathname === "/read/1601/132012.html"
+      && u.hostname !== "www.bilimanga.net") {
+      return { body: desktopPage };
+    }
+    if (u.pathname === "/read/1601/132012.html"
+      && !(headers?.Cookie || "").includes("night=")) {
+      return { body: desktopPage };
+    }
+    return baseMock(url, headers, method, data);
+  };
+  const srcDesk = loadSource();
+  const epDesk = await srcDesk.comic.loadEp("1601", "132012");
+  check("桌面页重试换域名出图", epDesk.images.length === 8
+    && storedData._last_good_domain === "www.bilimanga.net",
+    epDesk.images.length + " " + storedData._last_good_domain);
+  check("阅读页显式night+cache-time", headerLog.some((h) =>
+    h.url.includes("/read/1601/132012.html")
+    && (h.headers?.Cookie || "").includes("night=1")
+    && h.headers?.["cache-time"] === "no"));
+
+  // 全组合桌面页 -> 报错带各组合摘要
+  resetState();
+  mockHandler = (url, headers, method, data) => {
+    if (new URL(url).pathname === "/read/1601/132012.html") {
+      return { body: desktopPage };
+    }
+    return baseMock(url, headers, method, data);
+  };
+  const srcDeskAll = loadSource();
+  let deskErr = "";
+  try { await srcDeskAll.comic.loadEp("1601", "132012"); }
+  catch (e) { deskErr = String(e); }
+  check("全桌面页报错带组合摘要", deskErr.includes("桌面端提示")
+    && deskErr.includes("night=1") && deskErr.includes("桌面UA"),
+    deskErr.slice(0, 160));
+
   // 登录成功/失败带服务器提示
   resetState();
   storedSettings.accountUsername = "user1";
@@ -694,10 +743,13 @@ async function mockTests() {
   const imgCfgP1 = await srcP1.comic.onImageLoad(
     epP1.images[0], "1601", "132012");
   check("已代理URL不重复代理", imgCfgP1.url === epP1.images[0]);
+  check("代理正文带Range整图", imgCfgP1.headers.Range === "bytes=0-",
+    JSON.stringify(imgCfgP1.headers));
   const thumbP1 = await srcP1.comic.onThumbnailLoad(
     "https://www.bilimanga.net/files/cartoon/image/1/1601/1601s.jpg?123");
   check("封面走代理", thumbP1.url.startsWith(
     "https://img.example.com/?url="), thumbP1.url);
+  check("代理封面带Range整图", thumbP1.headers.Range === "bytes=0-");
 
   // 代理失败 -> 回退直连组合成功，路径记 direct
   resetState();
@@ -811,6 +863,26 @@ async function realTests() {
     console.log("隐藏章图片:", hiddenEp.images.length,
       hiddenEp.images[0]);
     check("真实隐藏章可读", hiddenEp.images.length > 0);
+  }
+
+  // 真机桌面页问题回归：《學生會也有洞！》917 第1话
+  // 73015（19图）与《碧藍之海》159 第1话 13203（51图）
+  for (const [cid, epId, expect] of [["917", "73015", 19],
+    ["159", "13203", 51]]) {
+    const realEp = await src.comic.loadEp(cid, epId);
+    console.log(`真实 ${cid}/${epId} 图片:`, realEp.images.length,
+      realEp.images[0]);
+    check(`真实 ${cid} 首章图片数`, realEp.images.length === expect,
+      String(realEp.images.length));
+    const cfg = await src.comic.onImageLoad(realEp.images[0], cid, epId);
+    const r = await fetch(realEp.images[0], {
+      headers: { ...cfg.headers, Range: "bytes=0-262143" },
+    });
+    const n = (await r.arrayBuffer()).byteLength;
+    console.log(`真实 ${cid} 首图:`, r.status,
+      r.headers.get("content-type"), n + "B");
+    check(`真实 ${cid} 首图206`, (r.status === 206
+      || r.status === 200) && n > 1024);
   }
 
   const coverRes = await fetch(info.cover, {
