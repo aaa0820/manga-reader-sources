@@ -300,10 +300,12 @@ region=1 只作最后兜底；详情请求多域名错峰竞速（2.5 秒错峰�
   地址或关该子域名的 Bot 规则；两者都回 upstream
   403 则是 Worker 所在 PoP 出口也被图床拦，换节点
   后重试（Worker 随客户端就近运行）。另有真机实测
-  Range 探测能过、整图下载 403 的情况，Worker 已
-  对无 Range 请求合成 `Range: bytes=0-` 取整图并把
-  206 转回 200，且 403/404 不进缓存；改完脚本需
-  重新部署 Worker 才生效，源不用升版。
+  有界 Range 探测（`bytes=0-262143`）能过、整图
+  下载与开放 Range（`bytes=0-`）都 403 的情况，
+  Worker 已改为一律按 256KB 有界分片顺序取图、
+  拼回整图再回客户端（有界 Range 探测原样透传），
+  且 403/404 不进缓存；改完脚本需重新部署 Worker
+  才生效，源不用升版。
 - **搜索验证码**：站点 guard 搜索可能触发图片验证码
   （2026-12-20 本机实测已触发），宿主暂不支持源内输
   验证码，触发时中文报错说明、不静默空结果；换网络/
@@ -408,6 +410,7 @@ node tests/bilimanga-harness.mjs --mock # 哔哩漫画离线：发现无推荐�
 node tests/bilimanga-harness.mjs     # 哔哩漫画真实站点：发现→分类→排行→详情→隐藏章/首章图片+封面（搜索可能触发验证码）
 node tests/hcomic-harness.mjs --mock # H-Comic 离线：发现无推荐、分类/搜索、详情缓存、域名/图床切换、403换头、内嵌数据解析
 node tests/hcomic-harness.mjs        # H-Comic 真实站点：发现→分类→随机→搜索→详情→正文图片+封面
+node tests/worker-harness.mjs        # 哔哩图片代理 Worker 离线：有界分片拼整图、开放 Range、组合重试、白名单
 ```
 
 2026-12-20 实测（本机网络，海外线路）：
