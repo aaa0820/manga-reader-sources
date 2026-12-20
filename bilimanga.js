@@ -16,8 +16,14 @@
  *   www.bilicomic.net / bilicomic.net，后三者 302 回
  *   www.bilimanga.net，同站可作自动切换候选。站点在
  *   Cloudflare 后，完整移动端 UA + Client Hints 必需；
- *   阅读页还必须带 night cookie（任意值），否则只回
- *   「章节不支持桌面电脑端」占位页、无图。
+ *   阅读页还必须带 night cookie（任意值）+ Accept 头，
+ *   否则只回「章节不支持桌面电脑端」占位页、无图；
+ *   桌面 UA + Accept-Language 含 zh-CN/zh-Hans（或缺
+ *   AL）同样回桌面页，移动 UA 则不受语言影响（本地
+ *   矩阵实测）。非 www 域名 302 回 www 时宿主可能丢
+ *   Cookie 头，故阅读页不接受无图桌面页为成功：多
+ *   组合顺序重试（显式 night cookie/cache-time:no/
+ *   桌面 UA+zh-TW/换域名），解析出图片才算成功。
  * - 排行 GET /top/{weekvisit|monthvisit|lastupdate|
  *   postdate|goodnum|newhot|weekflower|monthflower|
  *   weekegg|monthegg}/1.html（50 本/页）；分类 GET
@@ -102,7 +108,7 @@ class BiliManga extends ComicSource {
 
     key = "bilimanga"
 
-    version = "1.0.3"
+    version = "1.0.4"
 
     minAppVersion = "1.6.0"
 
@@ -338,6 +344,16 @@ class BiliManga extends ComicSource {
         if (!proxy) return false
         const prefix = proxy.split("{url}")[0]
         return !!prefix && this.trim(url).startsWith(prefix)
+    }
+
+    // 经代理的图片请求带 Range: bytes=0-（v1.0.4）：
+    // 真机实测带 Range 的探测经 imgproxy 能过、阅读器
+    // 无 Range 整图下载被客户端->Worker 段拦截 403；
+    // 带 Range 后 Worker 回 206 整图，宿主 cache_image
+    // 对 206 视为成功。直连 URL 不加，避免图床 206
+    // 兼容问题。
+    proxiedHeaders(headers) {
+        return { ...headers, "Range": "bytes=0-" }
     }
 
     // 胜出路径（proxy/direct）记住并绑定代理设置值：
@@ -1263,7 +1279,11 @@ class BiliManga extends ComicSource {
                 }
                 if (parsed.desktopOnly) {
                     throw "站点只返回了桌面端提示、没有图片"
-                        + "（多为 night cookie 被清或网络风控），"
+                        + "（已自动尝试 "
+                        + (parsed.attempts || []).length
+                        + " 套域名/cookie/UA 组合均无图："
+                        + (parsed.attempts || []).join("；")
+                        + "），多为当前网络出口被站点风控，"
                         + "请重试或换个网络"
                 }
                 throw "这一话没有返回图片，可能是需要登录/VIP、"
@@ -1280,14 +1300,19 @@ class BiliManga extends ComicSource {
         // 胜出时走代理）；全失败退回原地址
         onThumbnailLoad: async (url) => {
             const headers = this.imageHeaders(this.baseUrl + "/")
-            if (this.isProxiedUrl(url)) return { url, headers }
+            if (this.isProxiedUrl(url)) {
+                return { url, headers: this.proxiedHeaders(headers) }
+            }
             const p = this.splitCover(url)
             if (!p) {
                 // i.motiezw.com/cover/... 形态：代理胜出时改写
                 if (this.imageProxy
                     && this.rememberedImagePath() === "proxy"
                     && /^https:\/\/i\.motiezw\.com\//i.test(url)) {
-                    return { url: this.applyImageProxy(url), headers }
+                    return {
+                        url: this.applyImageProxy(url),
+                        headers: this.proxiedHeaders(headers),
+                    }
                 }
                 return { url, headers }
             }
@@ -1296,7 +1321,7 @@ class BiliManga extends ComicSource {
                 return {
                     url: this.applyImageProxy(
                         "https://" + p.host + p.pathQuery),
-                    headers,
+                    headers: this.proxiedHeaders(headers),
                 }
             }
             return {
@@ -1314,7 +1339,12 @@ class BiliManga extends ComicSource {
             const finalUrl = this.imageProxy
                 && this.rememberedImagePath() === "proxy"
                 ? this.applyImageProxy(url) : url
-            return { url: finalUrl, headers: this.imageHeaders(referer) }
+            const headers = this.imageHeaders(referer)
+            return {
+                url: finalUrl,
+                headers: this.isProxiedUrl(finalUrl)
+                    ? this.proxiedHeaders(headers) : headers,
+            }
         },
 
         onClickTag: (namespace, tag) => {
@@ -1470,7 +1500,7 @@ class BiliManga extends ComicSource {
         if (!m) {
             throw "无法解析章节编号，请从详情页重新打开这一话"
         }
-        const neighbour = await this.fetchChapterPage(comicId, m[1])
+        const neighbour = await this.fetchChapterPage(comicId, m[1], true)
         const target = m[2] === "next"
             ? neighbour.urlNext : neighbour.urlPrevious
         const hit = new RegExp("/read/" + comicId + "/(\\d+)\\.html")
@@ -1482,12 +1512,97 @@ class BiliManga extends ComicSource {
         return hit[1]
     }
 
-    async fetchChapterPage(comicId, chapterId) {
-        return this.getPage(
-            "/read/" + comicId + "/" + chapterId + ".html",
-            (body, domain) =>
-                this.parseChapterPage(body, domain, comicId, chapterId),
-            { "Accept-Encoding": "gzip" })
+    // 显式 Cookie 头（保留登录 cookie、强制 night 值）：
+    // 宿主 cookie 罐在跨域名 302 时可能丢 Cookie，且罐
+    // 里旧 night 值不可控，阅读页重试时显式带上。
+    chapterCookieHeader(domain, night) {
+        const byName = new Map()
+        try {
+            for (const c of Network.getCookies(
+                this.baseUrlFor(domain)) || []) {
+                if (c && c.name) byName.set(c.name, c.value)
+            }
+        } catch (e) { /* 读不到就只带 night */ }
+        byName.set("night", night)
+        return [...byName.entries()]
+            .map(([n, v]) => n + "=" + v).join("; ")
+    }
+
+    // 阅读页多组合顺序重试：无图桌面页不算成功（旧版
+    // getPage 竞速先到先得，非 www 域名 302 丢 cookie
+    // 回的桌面页会赢过 www 的正常页，真机实测）。
+    // 组合：活跃域名罐 cookie -> www 显式 night=1 ->
+    // www 显式 night=0+防缓存 -> www 桌面 UA+zh-TW ->
+    // bilicomic 显式 night=1。解析出图片（或 VIP 标记，
+    // 或相邻章定位只需 ReadParams）才返回；业务拒绝
+    // （404/登录）立即抛，不空转。全无图返回最后一页
+    // 并带各组合结果摘要，由 loadEp 报错。
+    async fetchChapterPage(comicId, chapterId, allowNoImages) {
+        const path = "/read/" + comicId + "/" + chapterId + ".html"
+        const www = BiliManga.defaultDomain
+        const desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            + "AppleWebKit/537.36 (KHTML, like Gecko) "
+            + "Chrome/131.0.0.0 Safari/537.36"
+        const attempts = [
+            { label: this.activeDomain + " 罐cookie",
+                domain: this.activeDomain, headers: {} },
+            { label: www + " night=1", domain: www,
+                headers: { Cookie: this.chapterCookieHeader(www, "1") } },
+            { label: www + " night=0 防缓存", domain: www,
+                suffix: "?cache-time=no",
+                headers: { Cookie: this.chapterCookieHeader(www, "0") } },
+            { label: www + " 桌面UA night=1", domain: www,
+                headers: {
+                    Cookie: this.chapterCookieHeader(www, "1"),
+                    "User-Agent": desktopUA,
+                    "sec-ch-ua-mobile": "?0",
+                    "sec-ch-ua-platform": "\"Windows\"",
+                } },
+            { label: "www.bilicomic.net night=1",
+                domain: "www.bilicomic.net",
+                headers: { Cookie: this.chapterCookieHeader(
+                    "www.bilicomic.net", "1") } },
+        ]
+        const seen = new Set()
+        const summaries = []
+        let lastParsed = null
+        for (const a of attempts) {
+            const key = a.domain + "|" + a.label
+            if (seen.has(key)) continue
+            seen.add(key)
+            try {
+                const parsed = await this._attempt(
+                    a.domain, path + (a.suffix || ""),
+                    (body, domain) => this.parseChapterPage(
+                        body, domain, comicId, chapterId),
+                    10000,
+                    { "Accept-Encoding": "gzip",
+                        "cache-time": "no", ...a.headers })
+                if (parsed.images.length || parsed.isVip
+                    || (allowNoImages
+                        && (parsed.urlNext || parsed.urlPrevious))) {
+                    if (parsed.images.length) {
+                        this.rememberDomain(a.domain)
+                    }
+                    parsed.attempts = summaries
+                    return parsed
+                }
+                lastParsed = parsed
+                summaries.push(a.label + "："
+                    + (parsed.desktopOnly ? "桌面端提示无图" : "无图"))
+            } catch (e) {
+                if (e && e.fatal) throw e.message
+                summaries.push(a.label + "："
+                    + ((e && e.message) || String(e)))
+            }
+        }
+        if (lastParsed) {
+            lastParsed.attempts = summaries
+            return lastParsed
+        }
+        throw "哔哩漫画阅读页加载失败（已自动尝试 "
+            + summaries.length + " 套组合：" + summaries.join("；")
+            + "），多为当前网络出口被站点风控，请重试或换个网络"
     }
 
     parseChapterPage(body, domain, comicId, chapterId) {
