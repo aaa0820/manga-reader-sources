@@ -31,7 +31,7 @@ https://raw.githubusercontent.com/aaa0820/manga-reader-sources/main/index.json
 
 | 源 | 文件 | key | 版本 | 功能 |
 |---|---|---|---|---|
-| 拷贝漫画 | `copymanga.js` | `copy_manga` | 1.0.3 | 发现（推荐/最近更新/最新入库/完结/日周月排行）、热门/最近更新/排行、主题分类、搜索（含作者/汉化组选项）、详情、章节（分组+分页拉全）、阅读页图片（按质量设置改写、按 words 排序） |
+| 拷贝漫画 | `copymanga.js` | `copy_manga` | 1.0.4 | 发现（推荐/最近更新/最新入库/完结/日周月排行）、热门/最近更新/排行、主题分类、搜索（含作者/汉化组选项）、详情、章节（分组+分页拉全）、阅读页图片（按质量设置改写、按 words 排序） |
 
 源设置：
 
@@ -40,17 +40,18 @@ https://raw.githubusercontent.com/aaa0820/manga-reader-sources/main/index.json
   `api.2026copy.com` / `api.copy3000.com` / `api.copy4000.com` /
   `api.copy5000.com`、热辣漫画 `mapi.hotmangasd.com` / `api.manga2025.com` /
   `mapi.hotmangasf.com` / `mapi.hotmangasg.com` / `mapi.elfgjfghkk.club` /
-  `mapi.fgjfghkk.club`，以及原默认 `api.copy2000.online`（海外）。
+  `mapi.fgjfghkk.club` / `mapi.fgjfghkkcenter.club`，以及原默认 `api.copy2000.online`（海外）。
   详情页加载不出来时先在这里换一条线路试。
-- **CDN 线路**（海外/大陆）：大陆专线域名自动配大陆线路、原默认域名
-  自动配海外线路（实测配错会超时/被掐连接），这个设置只对其余域名
-  和自定义域名生效，一般不用改。例外：阅读页图片请求固定走海外
-  线路（region=0），否则大陆线路下拿不到 request_id 时只返回
-  support_app 占位图（见下 v1.0.2 说明）。
+- **CDN 线路**（海外/大陆）：v1.0.4 起已知域名按 Mihon 拷贝扩展
+  固定海外线路 Region=0（大陆专线域名也一样），这个设置只对
+  自定义域名生效，一般不用改。
 - 图片质量（800/1200/1500）、搜索方式（基础/网页端 API）、清除设备信息。
 
-当前域名连接失败/限流（210）/403/5xx 时，源会自动换下一个域名重试
-（最多试 3 个），成功后记住该域名。旧版默认域名 `api.copy2000.online`
+当前域名连接失败/限流（210）/403/5xx/空数据时，源会自动换域名重试：
+选定域名 → 国际服 → 热辣线路2 → 大陆域名（均 Region=0），
+region=1 只作最后兜底；详情请求多域名错峰竞速（2.5 秒错峰、
+单请求 12 秒、总上限 20 秒），先拿到有效数据者胜，成功后记住
+该域名。旧版默认域名 `api.copy2000.online`
 的已存设置更新后自动迁移到新默认，不用手动切；想用回原默认在下拉里
 显式选它即可。
 
@@ -101,6 +102,22 @@ https://raw.githubusercontent.com/aaa0820/manga-reader-sources/main/index.json
   旧默认裸域名存值在设置下拉补同值选项（显示已迁移的 copy5000），
   select 的 value 与 option 对齐。更新后不用手动切域名，详情
   空数据会自动换线路。
+
+- v1.0.4（2026-12-20）：真机 1.0.3 自愈仍失败（copy4000 超时，
+  3 个名额耗在大陆线路）。核对 Mihon 拷贝扩展
+  （LittleSurvival/copymanga-copy20 主线）源码发现请求差异：
+  Mihon 在大陆专线域名上也固定 Region=0，详情
+  `/api/v3/comic2/<id>` 不带任何 query（无 in_mainland/
+  request_id/platform），headers 为网页式（Firefox UA、Origin
+  https://2025copy.com、Version 日期版、Webp、platform=1、
+  sec-fetch-*），无 device/签名/authorization；热辣域名
+  Origin/Version/Webp 不同且不带 Region；章节列表带
+  `_update=true`，chapter2 不带 query。旧版 region=1 +
+  in_mainland=true + 空 request_id + App 签名头在 VPN 出口被
+  静默回空，同手机 Mihon 正常。现 headers/URL 全面对齐 Mihon，
+  自愈候选与详情竞速见上。更新后不用改设置，直接点详情验；
+  顺便试源设置下拉（1.0.3 已对齐存值，仍点不动属宿主
+  WebView 原生 select 问题，需宿主改自定义下拉）。
 
 ## 测试
 
