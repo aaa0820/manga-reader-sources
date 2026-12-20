@@ -144,7 +144,7 @@ async function runMock() {
     },
   });
 
-  mockHandler = (url) => {
+  mockHandler = (url, headers) => {
     if (url.includes("/h5/homeIndex")) {
       return { body: { results: {
         recComics: { list: [comicItem(1), comicItem(2)] },
@@ -161,7 +161,12 @@ async function runMock() {
       return { body: { results: { list: [comicItem(5)], total: 65 } } };
     }
     if (url.includes("/api/v3/comics?")) {
-      if (!url.includes("ordering=-popular") || !url.includes("theme=maoxian") || !url.includes("top=japan")) {
+      // 热门/最近更新（无 theme/top）与主题分类分别校验参数
+      if (url.includes("theme=")) {
+        if (!url.includes("ordering=-popular") || !url.includes("theme=maoxian") || !url.includes("top=japan")) {
+          return { status: 500, body: {} };
+        }
+      } else if (!url.includes("ordering=-popular") && !url.includes("ordering=-datetime_updated")) {
         return { status: 500, body: {} };
       }
       return { body: { results: { list: [comicItem(6)], total: 31 } } };
@@ -189,6 +194,15 @@ async function runMock() {
       return { body: { results: { list, total } } };
     }
     if (url.includes("/chapter2/ep1")) {
+      // 实测行为：region=1 且 request_id 为空只给 support_app 占位图；
+      // loadEp 必须走 region=0（或带真实 request_id）才拿到真图
+      const rid = new URL(url).searchParams.get("request_id");
+      if (headers.region === "1" && !rid) {
+        return { body: { results: { chapter: {
+          contents: [{ url: "https://s3.example/static/common/support_app260821.png" }],
+          words: [0],
+        } } } };
+      }
       return { body: { results: { chapter: {
         contents: [
           { url: "https://img.example/b.c800x.jpg" },
@@ -202,9 +216,21 @@ async function runMock() {
   };
 
   const explore = await src.explore[0].load(null);
-  check("发现页分组", explore["推荐"]?.length === 2 && explore["热门"]?.length === 1
-    && explore["今日排行"]?.length === 1 && !("最新" in explore),
+  check("发现页分组（hotComics 改名最近更新，不再叫热门）",
+    explore["推荐"]?.length === 2 && explore["最近更新"]?.length === 1
+    && explore["今日排行"]?.length === 1 && !("热门" in explore) && !("最新" in explore),
     Object.keys(explore).join("/"));
+
+  // v1.0.2：分类页热门/最近更新入口与 Mihon 同款 ordering
+  const catNames = src.category.parts[0].categories.join("/");
+  const popular = await src.categoryComics.load("热门", "popular", [], 1);
+  const latest = await src.categoryComics.load("最近更新", "latest", [], 2);
+  check("热门/最近更新分类入口",
+    catNames === "热门/最近更新/排行" && popular.comics.length === 1
+    && latest.comics.length === 1
+    && requestLog.some((u) => u.includes("ordering=-popular&_update=true"))
+    && requestLog.some((u) => u.includes("ordering=-datetime_updated&_update=true") && u.includes("offset=30")),
+    catNames);
 
   const rank = await src.categoryComics.load("排行", "ranking", ["female", "week"], 1);
   check("排行选项映射 + maxPage", rank.comics.length === 1 && rank.maxPage === 3,
@@ -234,6 +260,54 @@ async function runMock() {
     ep.images.join(",") ===
     "https://img.example/a.c1500x.webp,https://img.example/b.c1500x.webp,https://img.example/c.c1500x.webp",
     ep.images.join(","));
+
+  // v1.0.2：占位图识别——首选域名返回 support_app 时自动换域名拿真图
+  delete storedData._last_good_host;
+  const ph = loadSource();
+  const phHosts = [];
+  mockHandler = (url) => {
+    if (url.includes("marketing.aiacgn.com")) return { body: { results: {} } };
+    phHosts.push(new URL(url).hostname);
+    if (url.includes("api.copy5000.com")) {
+      return { body: { results: { chapter: {
+        contents: [{ url: "https://s3.example/static/common/support_app260821.png" }],
+        words: [0],
+      } } } };
+    }
+    return { body: { results: { chapter: {
+      contents: [{ url: "https://img.example/p1.c800x.jpg" },
+        { url: "https://img.example/p2.c800x.jpg" }],
+      words: [0, 1],
+    } } } };
+  };
+  const phEp = await ph.comic.loadEp("comic1", "ep1");
+  check("占位图自动换域名拿真图",
+    phEp.images.length === 2 && phHosts.join(",") === "api.copy5000.com,api.copy4000.com",
+    `${phHosts.join(" -> ")} ${phEp.images.length} 张`);
+
+  // 全部域名都给占位且拿不到 request_id 时抛中文报错，不把占位当正文
+  delete storedData._last_good_host;
+  const phAll = loadSource();
+  mockHandler = (url) => {
+    if (url.includes("marketing.aiacgn.com")) return { body: { results: {} } };
+    return { body: { results: { chapter: {
+      contents: [{ url: "https://s3.example/static/common/support_app260821.png" }],
+      words: [0],
+    } } } };
+  };
+  let phMsg = "";
+  try { await phAll.comic.loadEp("comic1", "ep1"); } catch (e) { phMsg = String(e); }
+  check("全占位时中文报错", phMsg.includes("占位图"), phMsg.slice(0, 40));
+
+  // 正常单页章节（1 张真图）不被占位识别误杀
+  delete storedData._last_good_host;
+  const single = loadSource();
+  mockHandler = () => ({ body: { results: { chapter: {
+    contents: [{ url: "https://img.example/only.c800x.jpg" }], words: [0],
+  } } } });
+  const singleEp = await single.comic.loadEp("comic1", "ep1");
+  check("正常单页章节不误杀", singleEp.images.length === 1, singleEp.images[0]);
+  delete storedData._last_good_host;
 
   // 报错映射
   for (const [status, keyword] of [[210, "限流"], [401, "登录"], [403, "地区"], [404, "下架"]]) {
@@ -302,6 +376,13 @@ async function runLive() {
   const search = await src.search.load(keyword, [""], 1);
   check(`搜索「${keyword}」`, search.comics.length > 0,
     `${search.comics.length} 条，maxPage=${search.maxPage}`);
+
+  const popular = await src.categoryComics.load("热门", "popular", [], 1);
+  check("热门（全站热度排序）", popular.comics.length > 0,
+    popular.comics.slice(0, 5).map((c) => c.title).join(" | "));
+  const latest = await src.categoryComics.load("最近更新", "latest", [], 1);
+  check("最近更新（全站更新时间排序）", latest.comics.length > 0,
+    latest.comics.slice(0, 5).map((c) => c.title).join(" | "));
 
   const rank = await src.categoryComics.load("排行", "ranking", ["male", "day"], 1);
   check("排行（男频/上升最快）", rank.comics.length > 0, `${rank.comics.length} 条`);
