@@ -102,7 +102,7 @@ class BiliManga extends ComicSource {
 
     key = "bilimanga"
 
-    version = "1.0.2"
+    version = "1.0.3"
 
     minAppVersion = "1.6.0"
 
@@ -651,7 +651,14 @@ class BiliManga extends ComicSource {
         }
         const elapsed = Math.max(1, Date.now() - startedAt)
         if (res.status !== 200 && res.status !== 206) {
+            // 带响应体摘要区分：代理白名单拒绝（host not
+            // allowed）、Worker 出口被上游拦（upstream HTTP
+            // 403）、代理域名被 CF 验证页拦（Just a moment）
+            const snippet = String(res.body || "")
+                .replace(/<[^>]*>/g, " ")
+                .replace(/\s+/g, " ").trim().slice(0, 100)
             throw "返回 HTTP " + res.status
+                + (snippet ? "（" + snippet + "）" : "")
         }
         const headers = {}
         for (const [k, v] of Object.entries(res.headers || {})) {
