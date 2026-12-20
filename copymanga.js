@@ -44,6 +44,17 @@
  *   阅读进度和源设置按 key 匹配，不会丢；代价是两个源不能同时装（后装的
  *   会作为更新替换先装的）。
  *
+ * - v1.0.3 详情空数据自愈：真机（VPN 出口）反馈详情接口返回
+ *   HTTP 200、message=请求成功但 results 为空，旧版把空数据当
+ *   业务错误直接抛、不触发换域名。现空数据/校验失败与连接失败
+ *   一样自动重试：大陆线路（region=1）先同域名切 region=0，
+ *   再换下一个域名。单请求加超时竞速（默认 15 秒、详情 10 秒），
+ *   某域名挂住时及时换域名，不等宿主 Rust 层 5 次×30 秒重试
+ *   把详情拖死。详情/章节不再先取 marketing 的 request_id
+ *   （实测空 request_id 详情/章节正常，取它最长白等 4 秒）。
+ *   旧默认裸域名存值在设置下拉里补一个同值选项（显示为已迁移
+ *   的 copy5000），保证 select 的 value 与 option 对得上。
+ *
  * 未实现：账号登录、收藏同步、评论（漫读宿主暂未使用这些接口）。
  */
 class CopyManga extends ComicSource {
@@ -51,7 +62,7 @@ class CopyManga extends ComicSource {
 
     key = "copy_manga"
 
-    version = "1.0.2"
+    version = "1.0.3"
 
     minAppVersion = "1.6.0"
 
@@ -126,6 +137,12 @@ class CopyManga extends ComicSource {
     // 超过基本是 210 限流长等待或 VPN 出口太慢，快速报错比无限转圈好
     infoTimeoutMs = 60000
 
+    // 单请求超时竞速：宿主 Rust 层对网络失败重试 5 次×30 秒，
+    // 某域名挂住时单次 Network.get 最长约 155 秒才返回，源若
+    // 干等就没机会换域名。超时先放弃该域名（后台请求不取消，
+    // 结果忽略），换下一个候选
+    requestTimeoutMs = 15000
+
     init() {
         // 作者名 -> path_word，详情页点作者标签搜索时用
         this.authorPathWords = {}
@@ -143,8 +160,17 @@ class CopyManga extends ComicSource {
                 : ""
             const known = CopyManga.apiHosts.some((o) =>
                 o.value.replace(/^https?:\/\//i, "") === host)
-            if (host && host.includes(".") && !known
-                && host !== CopyManga.legacyDefaultApiHost) {
+            if (host === CopyManga.legacyDefaultApiHost) {
+                // 旧默认裸值会被迁移到 copy5000，但宿主 select 的
+                // value 仍是裸域名、与所有 option 都对不上（下拉
+                // 显示/点击可能异常）。补一个同值选项，显示迁移后
+                // 实际生效的域名，让 value 与 option 对齐
+                this.settings.base_url.options = [
+                    { value: host,
+                      text: "api.copy5000.com（大陆专线 拷贝新站3·已自动迁移）" },
+                    ...this.settings.base_url.options,
+                ]
+            } else if (host && host.includes(".") && !known) {
                 this.settings.base_url.options = [
                     { value: host, text: host + "（当前自定义）" },
                     ...this.settings.base_url.options,
@@ -206,7 +232,13 @@ class CopyManga extends ComicSource {
             if (typeof last === "string" && last.includes(".")) list.push(last)
         } catch (e) { /* 读不到就跳过 */ }
         list.push(this.selectedHost, ...CopyManga.fallbackHosts)
-        return [...new Set(list)].slice(0, 3)
+        // 原默认域名不在自动候选里（除非用户显式选了它）：宿主对
+        // 它有串行队列+210 长等待重试（单请求最长约 300 秒），
+        // 自动切换绕回去会把详情拖死
+        const filtered = [...new Set(list)].filter((h) =>
+            h !== CopyManga.legacyDefaultApiHost
+            || this.selectedHost === CopyManga.legacyDefaultApiHost)
+        return filtered.slice(0, 3)
     }
 
     get imageQuality() {
@@ -314,73 +346,108 @@ class CopyManga extends ComicSource {
     // 换下一个域名重试（阅读页占位图识别用），返回空表示接受
     async getJson(path, deadline, options) {
         const opts = options || {}
-        // 当前域名连接失败/210/403/5xx/返回非 JSON 时自动换下一个
-        // 域名重试（最多 3 个）。注意宿主的串行队列+210 长等待重试
-        // 只对 api.copy2000.online 生效，其它域名 210 立即返回，
-        // 换域名不会和宿主重试叠加；copy2000.online 限流抛错时已
-        // 等过宿主预算，换域名是最后兜底。401/404 是内容问题，
+        // 当前域名连接失败/超时/210/403/5xx/非 JSON/空数据/校验
+        // 失败时自动重试：大陆线路（region=1）返回空数据多半是
+        // 线路与出口地区不匹配（真机 VPN 出口实测：HTTP 200、
+        // message=请求成功但 results 为空），先同域名切 region=0
+        // 再换下一个域名（最多试 3 个域名）。注意宿主的串行队列
+        // +210 长等待重试只对 api.copy2000.online 生效，候选里
+        // 默认不含它（见 candidateHosts）。401/404 是内容问题，
         // 换域名没用，直接抛。
         const hosts = this.candidateHosts()
+        const attemptTimeoutMs = opts.attemptTimeoutMs ?? this.requestTimeoutMs
         let lastError = ""
         for (const host of hosts) {
-            if (deadline && Date.now() > deadline) {
-                throw CopyManga.infoTimeoutMessage
-            }
-            let res
-            try {
-                res = await Network.get("https://" + host + path,
-                    this.headersFor(host, opts.region))
-            } catch (e) {
-                // 连接被掐/超时，或宿主 210 等待重试后仍限流抛的中文错误
-                lastError = e instanceof Error ? e.message : String(e)
-                continue
-            }
-            if (res.status === 401) {
-                throw "拷贝漫画要求登录（401）：该内容可能需要账号，或登录状态已失效"
-            }
-            if (res.status === 404) {
-                throw "拷贝漫画找不到该内容（404）：可能已下架或链接失效"
-            }
-            if (res.status === 210) {
-                lastError = "拷贝漫画限流（210）：请求太频繁，请等一两分钟再重试，期间别反复刷新"
-                continue
-            }
-            if (res.status === 403) {
-                lastError = "拷贝漫画拒绝访问（403）：多为站点按 IP 地区封锁，可关 VPN/换网络地区，"
-                    + "或在源设置里切换 API 域名后重试"
-                continue
-            }
-            if (res.status !== 200) {
-                lastError = `拷贝漫画接口异常（HTTP ${res.status}），可稍后重试或在源设置里换 API 域名`
-                continue
-            }
-            let data
-            try {
-                data = JSON.parse(res.body)
-            } catch (e) {
-                lastError = "拷贝漫画返回了无法解析的数据，可能是站点改版或当前网络被拦截"
-                continue
-            }
-            if (!data || data.results == null) {
-                const msg = data && typeof data.message === "string" ? data.message : ""
-                throw "拷贝漫画返回了空数据" + (msg ? `（站点提示：${msg}）` : "")
-                    + "。可能是内容已下架、需要登录，或当前网络地区被限制"
-            }
-            if (opts.validate) {
-                const invalid = opts.validate(data.results)
-                if (invalid) {
-                    lastError = invalid
+            // 同域名此前靠切 region 才成功（如大陆线路空数据切
+            // 海外），后续请求直接用切后的 region，不再每页先撞
+            // 一次空数据
+            const primaryRegion = opts.region != null
+                ? String(opts.region)
+                : (this._flippedRegionHost === host ? "0" : this.regionFor(host))
+            const regions = [primaryRegion]
+            for (let ri = 0; ri < regions.length; ri++) {
+                const region = regions[ri]
+                if (deadline && Date.now() > deadline) {
+                    throw CopyManga.infoTimeoutMessage
+                }
+                let res
+                let timer
+                try {
+                    const budget = deadline
+                        ? Math.min(attemptTimeoutMs, Math.max(1000, deadline - Date.now()))
+                        : attemptTimeoutMs
+                    res = await Promise.race([
+                        Network.get("https://" + host + path,
+                            this.headersFor(host, region)),
+                        new Promise((_, reject) => {
+                            timer = setTimeout(() => reject(new Error(
+                                `连接 ${host} 超时（${Math.round(budget / 1000)} 秒无响应）`)),
+                                budget)
+                        }),
+                    ])
+                } catch (e) {
+                    // 连接被掐/超时，或宿主 210 等待重试后仍限流抛的中文错误
+                    lastError = e instanceof Error ? e.message : String(e)
+                    continue
+                } finally {
+                    clearTimeout(timer)
+                }
+                if (res.status === 401) {
+                    throw "拷贝漫画要求登录（401）：该内容可能需要账号，或登录状态已失效"
+                }
+                if (res.status === 404) {
+                    throw "拷贝漫画找不到该内容（404）：可能已下架或链接失效"
+                }
+                if (res.status === 210) {
+                    lastError = "拷贝漫画限流（210）：请求太频繁，请等一两分钟再重试，期间别反复刷新"
                     continue
                 }
+                if (res.status === 403) {
+                    lastError = "拷贝漫画拒绝访问（403）：多为站点按 IP 地区封锁，可关 VPN/换网络地区，"
+                        + "或在源设置里切换 API 域名后重试"
+                    continue
+                }
+                if (res.status !== 200) {
+                    lastError = `拷贝漫画接口异常（HTTP ${res.status}），可稍后重试或在源设置里换 API 域名`
+                    continue
+                }
+                let data
+                try {
+                    data = JSON.parse(res.body)
+                } catch (e) {
+                    lastError = "拷贝漫画返回了无法解析的数据，可能是站点改版或当前网络被拦截"
+                    continue
+                }
+                // 空数据不直接抛：大陆线路+境外出口等组合下服务端
+                // 会静默回空（message 仍是请求成功），换 region/
+                // 域名往往就好了（v1.0.3 真机详情空数据真因）
+                let invalid = ""
+                if (!data || data.results == null) {
+                    const msg = data && typeof data.message === "string" ? data.message : ""
+                    invalid = "拷贝漫画返回了空数据" + (msg ? `（站点提示：${msg}）` : "")
+                        + "。可能是内容已下架、需要登录，或当前网络地区被限制"
+                } else if (opts.validate) {
+                    invalid = opts.validate(data.results) || ""
+                }
+                if (invalid) {
+                    lastError = invalid
+                    // 大陆线路空数据先同域名切海外线路重试一次
+                    if (opts.region == null && region === "1"
+                        && !regions.includes("0")) {
+                        regions.push("0")
+                    }
+                    continue
+                }
+                // 成功：记下生效域名，后续请求（章节分页等）直接用它，
+                // 并持久化为下次的优先候选
+                if (host !== this.apiHost) {
+                    this._activeHost = host
+                    this._activeFor = this.selectedHost
+                }
+                if (region !== primaryRegion) this._flippedRegionHost = host
+                try { this.saveData("_last_good_host", host) } catch (e) { /* 存不下不影响使用 */ }
+                return data.results
             }
-            // 成功：记下生效域名，后续请求（章节分页等）直接用它，
-            // 并持久化为下次的优先候选
-            if (host !== this.apiHost) {
-                this._activeHost = host
-                this._activeFor = this.selectedHost
-            }
-            try { this.saveData("_last_good_host", host) } catch (e) { /* 存不下不影响使用 */ }
-            return data.results
         }
         throw lastError
             + (hosts.length > 1
@@ -677,11 +744,17 @@ class CopyManga extends ComicSource {
 
     // loadInfo 的实际请求：1 次详情 + 每组章节分页顺序拉全
     async loadInfoUncached(id, deadline) {
-        const reqId = await this.requestId()
+        // 不先取 marketing 的 request_id：实测空 request_id 详情
+        // 正常，取它最长白等 4 秒；空数据时 getJson 会自动切
+        // region/域名重试。validate 保证 results 里真有 comic，
+        // 否则按空数据换线路，而不是误报已下架
         const r = await this.getJson(
             `/api/v3/comic2/${encodeURIComponent(id)}?in_mainland=true`
-            + `&request_id=${encodeURIComponent(reqId)}&platform=3`,
-            deadline
+            + `&request_id=&platform=3`,
+            deadline,
+            { attemptTimeoutMs: 10000,
+              validate: (results) => results && results.comic
+                  ? "" : "拷贝漫画返回了空数据（详情为空），已自动换线路重试" }
         )
         const c = r.comic
         if (!c) {
@@ -725,12 +798,14 @@ class CopyManga extends ComicSource {
             let offset = 0
             let total = Infinity
             while (offset < total) {
-                const reqId = await this.requestId()
                 const r = await this.getJson(
                     `/api/v3/comic/${encodeURIComponent(comicId)}/group/${encodeURIComponent(pathWord)}`
                     + `/chapters?limit=100&offset=${offset}&in_mainland=true`
-                    + `&request_id=${encodeURIComponent(reqId)}`,
-                    deadline
+                    + `&request_id=`,
+                    deadline,
+                    { attemptTimeoutMs: 10000,
+                      validate: (results) => results && Array.isArray(results.list)
+                          ? "" : "拷贝漫画返回了空数据（章节为空），已自动换线路重试" }
                 )
                 const list = Array.isArray(r.list) ? r.list : []
                 for (const e of list) {
