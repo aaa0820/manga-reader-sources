@@ -400,7 +400,7 @@ async function mockTests() {
   mockHandler = baseMock;
   const src = loadSource();
   check("key/version/isAdult", src.key === "bilimanga"
-    && src.version === "1.0.2" && src.isAdult === true);
+    && src.version === "1.0.3" && src.isAdult === true);
   check("night cookie 已种", Object.values(cookieJar).flat()
     .some((c) => c.name === "night" && c.value === "0"));
 
@@ -722,7 +722,7 @@ async function mockTests() {
   mockHandler = (url, headers, method, data) => {
     const u = new URL(url);
     if (u.hostname === "img.example.com") {
-      return { status: 502, body: "bad gateway" };
+      return { status: 403, body: "upstream HTTP 403 (colo=HKG)" };
     }
     if (u.hostname === "i.motiezw.com") {
       return { status: 403, body: "blocked" };
@@ -735,6 +735,8 @@ async function mockTests() {
   catch (e) { errP3 = String(e); }
   check("代理直连全失败报错", errP3.includes("图片代理")
     && errP3.includes("403"), errP3);
+  check("代理403报错带响应体摘要",
+    errP3.includes("upstream HTTP 403 (colo=HKG)"), errP3);
 
   // 设置兼容：非法域名回默认
   resetState();
