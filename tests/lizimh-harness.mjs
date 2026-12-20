@@ -9,7 +9,8 @@
 //   node tests/lizimh-harness.mjs --mock   离线 mock 测试（签名、
 //                                           API 入口竞速/TXT 恢复、
 //                                           配置刷新、游客探测、
-//                                           官方清单、报错映射）
+//                                           官方清单、账号登录/
+//                                           过期重登、报错映射）
 //
 // 注意：宿主 Convert.decryptAesEcb 在漫读里是 unsupported
 // 占位，这里同样模拟成抛错，验证源内纯 JS AES 解密不依赖宿主。
@@ -66,9 +67,15 @@ let mockHandler = null;
 const requestLog = [];
 const Network = {
   async get(url, headers) {
-    requestLog.push({ url, headers });
+    return Network.sendRequest("GET", url, headers);
+  },
+  async post(url, headers, data) {
+    return Network.sendRequest("POST", url, headers, data);
+  },
+  async sendRequest(method, url, headers, data) {
+    requestLog.push({ method, url, headers, data });
     if (mockMode) {
-      const r = mockHandler(url, headers);
+      const r = mockHandler(url, headers, method, data);
       if (r.delay) await new Promise((res) => setTimeout(res, r.delay));
       if (r.throw) throw new Error(r.throw);
       return {
@@ -77,7 +84,7 @@ const Network = {
         body: r.body ?? "",
       };
     }
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { method, headers, body: data });
     return {
       status: res.status,
       headers: Object.fromEntries(res.headers),
@@ -213,8 +220,20 @@ function defaultMock(url, headers) {
     return ok({ search_full: [item(31, "搜索甲"), item(32, "搜索乙")] });
   }
   if (url.includes("/app/api/v2/detail/100")) return ok(detailData);
+  if (url.includes("/app/api/user/login")) {
+    let body = {};
+    try { body = JSON.parse(arguments[3] || "{}"); } catch (e) { }
+    if (body.email === "user@example.com" && body.pwd === "secret-pwd") {
+      return ok({ token: "login-token" });
+    }
+    return {
+      status: 400,
+      body: JSON.stringify({ code: 400, msg: "用户不存在", data: {} }),
+    };
+  }
   if (url.includes("/app/api/chapter/v3/9003")) {
-    if (headers && headers.authorization === "good-token") {
+    if (headers && (headers.authorization === "good-token"
+      || headers.authorization === "login-token")) {
       return ok({
         pics: [
           "$jp$/3/100/333/1-AaAa1.webp",
@@ -238,7 +257,7 @@ async function runMock() {
   // 1) 发现/分类/排行/搜索/详情/游客探测
   mockHandler = defaultMock;
   let src = loadSource();
-  check("key/version", src.key === "lizimh" && src.version === "1.0.0");
+  check("key/version", src.key === "lizimh" && src.version === "1.0.1");
   const explore = await src.explore[0].load();
   const titles = Object.keys(explore);
   check("发现分区顺序与无推荐",
@@ -282,7 +301,7 @@ async function runMock() {
   check("起始页偏移探测", ep2.images.length === 16
     && ep2.images[0].endsWith("/5.jpg") && ep2.images[15].endsWith("/20.jpg"));
   await expectThrow("新版章节游客中文报错",
-    () => src.comic.loadEp("100", "3"), "authToken");
+    () => src.comic.loadEp("100", "3"), "邮箱和密码");
   const thumb = await src.comic.onThumbnailLoad("https://media.imgo.buzz/picY/1.jpg");
   check("封面防盗链头", !!thumb.headers.Referer && !!thumb.headers["User-Agent"]);
 
@@ -297,6 +316,63 @@ async function runMock() {
   check("凭证只发 API 入口",
     requestLog.filter((r) => r.headers && r.headers.authorization)
       .every((r) => r.url.startsWith("https://mh.lizimh.net/")));
+
+  // 2b) 账号登录：填邮箱密码自动登录读新章、失败报错、退出
+  mockHandler = defaultMock;
+  src = loadSource({
+    settings: {
+      accountEmail: "user@example.com", accountPassword: "secret-pwd",
+    },
+  });
+  await src.comic.loadInfo("100");
+  const epLogin = await src.comic.loadEp("100", "3");
+  check("存账号密码自动登录读新章", epLogin.images.length === 3
+    && storedData.officialSession_v1
+    && storedData.officialSession_v1.token === "login-token");
+  const loginReq = requestLog.find((r) => r.url.includes("/app/api/user/login"));
+  check("登录走 HTTPS 签名 POST",
+    !!loginReq && loginReq.method === "POST"
+    && loginReq.url.startsWith("https://mh.lizimh.net/")
+    && loginReq.url.includes("lzsign="));
+  check("密码只发登录接口",
+    requestLog.filter((r) => String(r.data || "").includes("secret-pwd"))
+      .every((r) => r.url.includes("/app/api/user/login")));
+
+  src = loadSource({
+    settings: {
+      accountEmail: "nobody@example.com", accountPassword: "wrong",
+    },
+  });
+  await expectThrow("错误账号中文报错", () => src.login(), "用户不存在");
+  await expectThrow("邮箱格式校验",
+    () => src.login("not-an-email", "x"), "完整邮箱");
+
+  // token 过期（chapter 401）→ 自动重登换新 token 再读
+  mockHandler = (url, headers, method, data) => {
+    if (url.includes("/app/api/chapter/v3/9003")
+      && headers && headers.authorization === "stale-token") {
+      return { status: 401, body: JSON.stringify({ code: 401, msg: "无权限" }) };
+    }
+    return defaultMock(url, headers, method, data);
+  };
+  src = loadSource({
+    settings: {
+      accountEmail: "user@example.com", accountPassword: "secret-pwd",
+    },
+    data: {
+      officialSession_v1: { token: "stale-token", createdAt: 1 },
+    },
+  });
+  await src.comic.loadInfo("100");
+  const epRelogin = await src.comic.loadEp("100", "3");
+  check("token 过期自动重登", epRelogin.images.length === 3
+    && storedData.officialSession_v1.token === "login-token");
+
+  // 退出登录后会话清除，手填凭证也不再自动启用
+  src = loadSource({ settings: { authToken: "good-token" } });
+  check("手填凭证兜底", src.authToken() === "good-token");
+  src.logout();
+  check("退出后凭证停用", src.authToken() === "");
 
   // 3) API 入口竞速：记住的坏入口 403，默认入口成功并改记
   mockHandler = (url, headers) => {
@@ -462,8 +538,12 @@ async function runReal() {
         .every((s) => s === 200 || s === 206));
   }
   check("末章游客路径明确（可读或中文报错）",
-    jpError === "(末章游客可读)" || jpError.includes("authToken"),
+    jpError === "(末章游客可读)" || jpError.includes("邮箱和密码"),
     jpError.slice(0, 80));
+  // 真实登录接口只测错误账号报错路径（不注册、不用真实凭证）
+  await expectThrow("真实登录错误账号报错",
+    () => src.login("probe-nonexistent-20261220@example.invalid", "wrong-password"),
+    "登录未成功");
 }
 
 (mockMode ? runMock() : runReal()).then(() => {
