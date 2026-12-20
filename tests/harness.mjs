@@ -112,7 +112,7 @@ async function runMock() {
   const baseDef = src.settings.base_url;
   check("API 域名是 select 且默认 copy5000",
     baseDef.type === "select" && baseDef.default === "api.copy5000.com"
-    && baseDef.options.length === 14
+    && baseDef.options.length === 15
     && baseDef.options.some((o) => o.value === "api.copy5000.com")
     && baseDef.options.some((o) => o.value === "https://api.copy2000.online"),
     `${baseDef.options.length} 个选项`);
@@ -123,8 +123,8 @@ async function runMock() {
   check("显式选原默认不迁移且线路配海外",
     src.apiUrl === "https://api.copy2000.online" && src.region === "0", src.apiUrl);
   storedSettings.base_url = "api.copy5000.com";
-  storedSettings.region = "0"; // 用户存过海外线路，大陆专线仍强制配对
-  check("大陆专线域名自动配大陆线路", src.region === "1", `region=${src.region}`);
+  storedSettings.region = "1"; // 用户存过大陆线路，已知域名仍按 Mihon 固定 Region=0
+  check("大陆专线域名按 Mihon 固定 Region=0", src.region === "0", `region=${src.region}`);
   delete storedSettings.region;
   delete storedSettings.base_url;
 
@@ -197,7 +197,7 @@ async function runMock() {
       // 实测行为：region=1 且 request_id 为空只给 support_app 占位图；
       // loadEp 必须走 region=0（或带真实 request_id）才拿到真图
       const rid = new URL(url).searchParams.get("request_id");
-      if (headers.region === "1" && !rid) {
+      if (headers.Region === "1" && !rid) {
         return { body: { results: { chapter: {
           contents: [{ url: "https://s3.example/static/common/support_app260821.png" }],
           words: [0],
@@ -282,7 +282,7 @@ async function runMock() {
   };
   const phEp = await ph.comic.loadEp("comic1", "ep1");
   check("占位图自动换域名拿真图",
-    phEp.images.length === 2 && phHosts.join(",") === "api.copy5000.com,api.copy4000.com",
+    phEp.images.length === 2 && phHosts.join(",") === "api.copy5000.com,api.mangacopy.com",
     `${phHosts.join(" -> ")} ${phEp.images.length} 张`);
 
   // 全部域名都给占位且拿不到 request_id 时抛中文报错，不把占位当正文
@@ -333,8 +333,8 @@ async function runMock() {
   };
   const fbSearch = await fb.search.load("漫画", [""], 1);
   check("域名失败自动切换并记住成功域名",
-    fbSearch.comics.length === 1 && fb.apiHost === "api.copy4000.com"
-    && fbHosts.join(",") === "api.copy5000.com,api.copy4000.com",
+    fbSearch.comics.length === 1 && fb.apiHost === "api.mangacopy.com"
+    && fbHosts.join(",") === "api.copy5000.com,api.mangacopy.com",
     fbHosts.join(" -> "));
   delete storedSettings.base_url;
   delete storedData._last_good_host;
@@ -352,27 +352,34 @@ async function runMock() {
   delete storedSettings.base_url;
   delete storedSettings.region;
 
-  // v1.0.3：详情空数据自愈（真机 VPN 出口：copy5000+region1 返回
-  // HTTP 200/message=请求成功但 results=null）——同域名切 region0
-  // 重试成功，且详情不再先取 marketing request_id
+  // v1.0.4：详情对齐 Mihon + 竞速自愈。模拟真机证据链：
+  // copy5000 挂住（旧版 region=1 空数据、切 r0 超时、copy4000
+  // 超时，3 个名额耗在大陆线路），新版首选 copy5000/Region=0
+  // 错峰竞速国际服 api.mangacopy.com 先返回有效详情，章节
+  // 直接用胜出域名；同时校验 headers/URL 与 Mihon 一致
   delete storedData._last_good_host;
   storedSettings.base_url = "api.copy2000.online"; // 用户旧设置原样
-  storedSettings.region = "0";
+  storedSettings.region = "1";
   const heal = loadSource();
+  heal.raceStaggerMs = 50;
   const healReqs = [];
+  let healHeaders = null;
+  let healDetailUrl = "";
   mockHandler = (url, headers) => {
-    healReqs.push(`${new URL(url).hostname}/r${headers.region}`);
-    if (url.includes("marketing.aiacgn.com")) {
-      return { status: 500, body: {} }; // 详情不应再依赖它
-    }
+    healReqs.push(`${new URL(url).hostname}/r${headers.Region ?? "-"}`);
     if (url.includes("/comic2/")) {
-      if (headers.region === "1") {
-        return { body: { code: 200, message: "请求成功", results: null } };
+      healHeaders = headers;
+      healDetailUrl = url;
+      if (url.includes("api.copy5000.com")) {
+        return { delay: 600, body: { code: 200, message: "请求成功", results: null } };
       }
-      return { body: { results: {
-        comic: { name: "自愈漫画", author: [], theme: [], uuid: "u-heal" },
-        groups: { default: { name: "默认", path_word: "default" } },
-      } } };
+      if (url.includes("api.mangacopy.com")) {
+        return { body: { results: {
+          comic: { name: "自愈漫画", author: [], theme: [], uuid: "u-heal" },
+          groups: { default: { name: "默认", path_word: "default" } },
+        } } };
+      }
+      return { delay: 600, body: { results: null } };
     }
     if (url.includes("/group/default/chapters")) {
       return { body: { results: {
@@ -380,11 +387,23 @@ async function runMock() {
     }
     return { status: 404, body: {} };
   };
+  const healT0 = Date.now();
   const healDetail = await heal.comic.loadInfo("heal1");
-  check("详情空数据切 region 自愈（旧设置升级路径）",
-    healDetail.title === "自愈漫画"
-    && healReqs.join(",") === "api.copy5000.com/r1,api.copy5000.com/r0,api.copy5000.com/r0",
-    healReqs.join(" -> "));
+  check("详情竞速国际服自愈（旧设置升级路径）",
+    healDetail.title === "自愈漫画" && Date.now() - healT0 < 500
+    && healReqs[0] === "api.copy5000.com/r0"
+    && healReqs.includes("api.mangacopy.com/r0")
+    && healReqs[healReqs.length - 1] === "api.mangacopy.com/r0",
+    `${Date.now() - healT0}ms ${healReqs.join(" -> ")}`);
+  check("详情请求对齐 Mihon（无 query、Region=0、网页式 headers）",
+    !healDetailUrl.includes("?")
+    && healHeaders.Region === "0" && healHeaders.platform === "1"
+    && healHeaders.Origin === "https://2025copy.com"
+    && healHeaders.Version === "2026.08.21" && healHeaders.Webp === "0"
+    && /Firefox/.test(healHeaders["User-Agent"])
+    && !("authorization" in healHeaders) && !("deviceinfo" in healHeaders)
+    && !("x-auth-signature" in healHeaders) && !("device" in healHeaders),
+    healDetailUrl);
   delete storedSettings.base_url;
   delete storedSettings.region;
   delete storedData._last_good_host;
@@ -406,7 +425,7 @@ async function runMock() {
   const tmoSearch = await tmo.search.load("漫画", [""], 1);
   check("单请求超时换域名",
     tmoSearch.comics.length === 1 && Date.now() - tmoT0 < 350
-    && tmoHosts.join(",") === "api.copy5000.com,api.copy4000.com",
+    && tmoHosts.join(",") === "api.copy5000.com,api.mangacopy.com",
     `${Date.now() - tmoT0}ms ${tmoHosts.join(" -> ")}`);
   delete storedSettings.base_url;
   delete storedData._last_good_host;
