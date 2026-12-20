@@ -400,7 +400,7 @@ async function mockTests() {
   mockHandler = baseMock;
   const src = loadSource();
   check("key/version/isAdult", src.key === "bilimanga"
-    && src.version === "1.0.0" && src.isAdult === true);
+    && src.version === "1.0.1" && src.isAdult === true);
   check("night cookie 已种", Object.values(cookieJar).flat()
     .some((c) => c.name === "night" && c.value === "0"));
 
@@ -579,8 +579,34 @@ async function mockTests() {
   let err4 = "";
   try { await src4.comic.loadEp("1601", "132012"); }
   catch (e) { err4 = String(e); }
-  check("图床全失败报错", err4.includes("图床均不可用")
+  check("图床全失败报错", err4.includes("均不可用")
     && err4.includes("503"), err4.slice(0, 90));
+
+  // 图床 403 自动换 headers 组合：组合0/1 被拦、组合2
+  // (zh-Hans-CN) 放行 -> 阅读成功、组合记住、正文头用组合2
+  resetState();
+  mockHandler = (url, headers, method, data) => {
+    if (url.includes("i.motiezw.com")) {
+      const al = headers?.["Accept-Language"] || "";
+      if (!al.includes("zh-Hans")) return { status: 403, body: "x" };
+      return probeOk;
+    }
+    return baseMock(url, headers, method, data);
+  };
+  const src403 = loadSource();
+  const ep403 = await src403.comic.loadEp("1601", "132012");
+  check("图床403换组合成功", ep403.images.length === 8
+    && storedData._last_good_image_combo === 2,
+    JSON.stringify(storedData));
+  const imgHead403 = await src403.comic.onImageLoad(
+    ep403.images[0], "1601", "132012");
+  check("正文头用胜出组合", (imgHead403.headers["Accept-Language"] || "")
+    .includes("zh-Hans")
+    && imgHead403.headers.Referer.includes("bilicomic"),
+    JSON.stringify(imgHead403.headers));
+  check("403组合探测带night cookie", headerLog.some((h) =>
+    h.url.includes("i.motiezw.com")
+    && h.headers?.Cookie === "night=1"));
 
   // 登录成功/失败带服务器提示
   resetState();
