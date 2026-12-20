@@ -55,6 +55,7 @@ const Network = {
     requestLog.push(url);
     if (mockMode) {
       const r = mockHandler(url, headers);
+      if (r.delay) await new Promise((res) => setTimeout(res, r.delay));
       return { status: r.status ?? 200, headers: {}, body: JSON.stringify(r.body) };
     }
     const wait = lastRequestAt + 1100 - Date.now();
@@ -98,14 +99,41 @@ async function runMock() {
     `key=${src.key} version=${src.version}`);
 
   // 域名归一化：默认值、null、带协议头、空值
-  check("默认域名", src.apiUrl === "https://api.copy2000.online", src.apiUrl);
+  check("默认域名（大陆专线 copy5000）", src.apiUrl === "https://api.copy5000.com", src.apiUrl);
   storedSettings.base_url = "null";
   check("base_url=null 回退默认（不再拼 https://null/）",
-    src.apiUrl === "https://api.copy2000.online", src.apiUrl);
+    src.apiUrl === "https://api.copy5000.com", src.apiUrl);
   storedSettings.base_url = "https://api.example.com/path";
-  check("带协议头/路径的域名归一化", src.apiUrl === "https://api.example.com", src.apiUrl);
+  check("带协议头/路径的自定义域名归一化", src.apiUrl === "https://api.example.com", src.apiUrl);
   storedSettings.base_url = "";
-  check("空域名回退默认", src.apiUrl === "https://api.copy2000.online", src.apiUrl);
+  check("空域名回退默认", src.apiUrl === "https://api.copy5000.com", src.apiUrl);
+
+  // v1.0.1 域名选择：select 选项、旧默认迁移、显式选原默认、线路配对
+  const baseDef = src.settings.base_url;
+  check("API 域名是 select 且默认 copy5000",
+    baseDef.type === "select" && baseDef.default === "api.copy5000.com"
+    && baseDef.options.length === 14
+    && baseDef.options.some((o) => o.value === "api.copy5000.com")
+    && baseDef.options.some((o) => o.value === "https://api.copy2000.online"),
+    `${baseDef.options.length} 个选项`);
+  storedSettings.base_url = "api.copy2000.online"; // 旧版默认的已存裸值
+  check("旧默认域名自动迁移到 copy5000",
+    src.apiUrl === "https://api.copy5000.com", src.apiUrl);
+  storedSettings.base_url = "https://api.copy2000.online"; // 下拉显式选原默认
+  check("显式选原默认不迁移且线路配海外",
+    src.apiUrl === "https://api.copy2000.online" && src.region === "0", src.apiUrl);
+  storedSettings.base_url = "api.copy5000.com";
+  storedSettings.region = "0"; // 用户存过海外线路，大陆专线仍强制配对
+  check("大陆专线域名自动配大陆线路", src.region === "1", `region=${src.region}`);
+  delete storedSettings.region;
+  delete storedSettings.base_url;
+
+  // 已存自定义域名补进下拉选项（设置页不误显示第一个选项）
+  storedSettings.base_url = "api.custom-example.com";
+  const custom = loadSource();
+  check("自定义域名补进下拉选项",
+    custom.settings.base_url.options[0].value === "api.custom-example.com"
+    && custom.apiUrl === "https://api.custom-example.com");
   delete storedSettings.base_url;
 
   const comicItem = (i) => ({
@@ -194,6 +222,13 @@ async function runMock() {
     detail.chapters instanceof Map && detail.chapters.size === 150,
     `size=${detail.chapters.size}`);
 
+  // v1.0.1：详情缓存——第二次 loadInfo 同一本不发请求
+  const reqBefore = requestLog.length;
+  const detail2 = await src.comic.loadInfo("comic1");
+  check("详情缓存命中不打接口",
+    detail2.title === "漫画1" && requestLog.length === reqBefore,
+    `请求数 ${reqBefore} -> ${requestLog.length}`);
+
   const ep = await src.comic.loadEp("comic1", "ep1");
   check("图片按 words 排序 + 质量改写",
     ep.images.join(",") ===
@@ -211,6 +246,44 @@ async function runMock() {
   let msg = "";
   try { await src.search.load("x", [""], 1); } catch (e) { msg = String(e); }
   check("空 results 中文报错", msg.includes("空数据") && msg.includes("gone"), msg);
+
+  // v1.0.1：当前域名连接失败自动换下一个域名，并记住成功域名
+  delete storedData._last_good_host;
+  storedSettings.base_url = "api.copy5000.com";
+  const fb = loadSource();
+  const fbHosts = [];
+  mockHandler = (url) => {
+    fbHosts.push(new URL(url).hostname);
+    if (url.includes("api.copy5000.com")) throw new Error("socket hang up");
+    return { body: { results: { list: [comicItem(9)], total: 1 } } };
+  };
+  const fbSearch = await fb.search.load("漫画", [""], 1);
+  check("域名失败自动切换并记住成功域名",
+    fbSearch.comics.length === 1 && fb.apiHost === "api.copy4000.com"
+    && fbHosts.join(",") === "api.copy5000.com,api.copy4000.com",
+    fbHosts.join(" -> "));
+  delete storedSettings.base_url;
+  delete storedData._last_good_host;
+
+  // v1.0.1：详情截止——接口慢于截止时快速抛中文超时，且不再发章节请求
+  const slow = loadSource();
+  slow.infoTimeoutMs = 60;
+  let slowChaptersRequested = false;
+  mockHandler = (url) => {
+    if (url.includes("/group/")) slowChaptersRequested = true;
+    return { delay: 300, body: { results: {
+      comic: { name: "慢漫画", author: [], theme: [], uuid: "u-slow" },
+      groups: { default: { name: "默认", path_word: "default" } },
+    } } };
+  };
+  const t0 = Date.now();
+  let slowMsg = "";
+  try { await slow.comic.loadInfo("slow1"); } catch (e) { slowMsg = String(e); }
+  const elapsed = Date.now() - t0;
+  check("详情超时快速中文报错", slowMsg.includes("超时") && elapsed < 250,
+    `${elapsed}ms ${slowMsg.slice(0, 30)}`);
+  await new Promise((r) => setTimeout(r, 350)); // 等在途请求回来
+  check("超时后不再发章节请求", !slowChaptersRequested);
 }
 
 /* ---------- 真实接口实测 ---------- */
