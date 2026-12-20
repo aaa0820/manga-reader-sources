@@ -23,8 +23,12 @@
  *   跳转阅读页，长章有「下一页」分页（{s}_{c}_{p}.html）。
  * - 正文图在 s1/s2.bzcdn.net 等图床 /scomic/ 路径，路径前
  *   加 /w640 返回 webp 缩图（上游默认质量）；as.baozimh.com
- *   等多图床同路径互通（实测 206）。封面在
- *   static-tw.baozimh.com/cover/。
+ *   等多图床同路径互通（实测 206）。封面原在
+ *   static-tw.baozimh.com/cover/（带 ?w=285&h=375&q=100
+ *   尺寸参数，无防盗链），但该域名在用户 VPN 出口下不通
+ *   （正文通、封面全空白）；实测 /cover/ 路径在正文图床
+ *   as/s1|s2.bzcdn/s1|s2.baozicdn/as-rsa1-usla 上同路径
+ *   互通 206（返回 webp），故封面改走正文图床。
  * - 登录 POST /api/bui/signin（multipart username/password，
  *   HTTPS），成功返回 token 写 TSID cookie；错账号回
  *   {"code":"ERR_MAIL","result":false}。游客可读实测章节
@@ -52,6 +56,13 @@
  *   按吞吐估算整图耗时、太慢判不可用，成功图床记住；
  *   手动选 CDN 也参与竞速，慢/失败自动换。带签名参数
  *   的图片地址不改写。
+ * - 封面（1.0.1）：解析时先改写到正文图床（记住的成功
+ *   图床优先，默认 as.baozimh.com，尺寸参数原样保留）；
+ *   onThumbnailLoad 再做一次全封面共享的图床竞速探测
+ *   （宿主逐张调用、Promise.all 等齐，共享同一探测避免
+ *   逐张发请求），胜出图床记住 10 分钟并持久化，整页
+ *   封面统一改写；全失败退回原地址。旧书架里存的
+ *   static-tw 封面经 onThumbnailLoad 注册改写后也能救。
  * - 账号：源设置填包子账号邮箱+密码点「登录包子账号」
  *   （宿主无账号 UI），之后自动保持、cookie 失效自动
  *   重登；密码只存本机、只发登录接口。另声明 Venera
@@ -64,7 +75,7 @@ class Baozi extends ComicSource {
 
     key = "baozi"
 
-    version = "1.0.0"
+    version = "1.0.1"
 
     minAppVersion = "1.6.0"
 
@@ -87,6 +98,8 @@ class Baozi extends ComicSource {
         "s1.baozicdn.com", "s2.baozicdn.com",
         "as-rsa1-usla.baozicdn.com",
     ]
+    // 封面原始图床（用户网络下不通，只作最后兜底候选）
+    static coverOriginHost = "static-tw.baozimh.com"
     static userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         + "AppleWebKit/537.36 (KHTML, like Gecko) "
         + "Chrome/119.0.0.0 Safari/537.36"
@@ -182,6 +195,161 @@ class Baozi extends ComicSource {
     }
 
     trim(v) { return String(v == null ? "" : v).trim() }
+
+    /* ---------- 封面图床 ---------- */
+
+    // 记住的封面图床（探测胜出/正文图床胜出时写入）
+    rememberedCoverCdn() {
+        if (this._goodCoverHost) return this._goodCoverHost
+        try {
+            const last = this.loadData("_last_good_cover_cdn")
+            if (typeof last === "string" && last.includes(".")) {
+                return last
+            }
+        } catch (e) { /* 读不到就用默认 */ }
+        return ""
+    }
+
+    rememberCoverCdn(host) {
+        this._goodCoverHost = host
+        this._goodCoverAt = Date.now()
+        try {
+            this.saveData("_last_good_cover_cdn", host)
+        } catch (e) { /* 记不住不影响本次使用 */ }
+    }
+
+    // 解析时封面先落到这个图床：探测/正文记住的优先，
+    // 其次手动选的，最后默认 as（正文已通的同系图床）
+    preferredCoverHost() {
+        return this.rememberedCoverCdn() || this.rememberedCdn()
+            || this.selectedCdn || Baozi.cdnHosts[0]
+    }
+
+    // 封面 URL -> {host, pathQuery}；非包子封面返回 null
+    splitCover(url) {
+        let u = this.trim(url).replace(/&amp;/g, "&")
+        if (u.startsWith("//")) u = "https:" + u
+        const m = /^https:\/\/([^/]+)(\/cover\/[^#]*)$/i.exec(u)
+        if (!m) return null
+        const host = m[1].toLowerCase()
+        if (host !== Baozi.coverOriginHost
+            && host !== "static.baozimh.com"
+            && !Baozi.cdnHosts.includes(host)
+            && host !== this.selectedCdn) {
+            return null
+        }
+        return { host, pathQuery: m[2] }
+    }
+
+    // 封面改写到指定图床，路径与尺寸参数（?w=&h=&q=）原样保留
+    rewriteCover(url, host) {
+        const p = this.splitCover(url)
+        if (!p) {
+            let u = this.trim(url).replace(/&amp;/g, "&")
+            if (u.startsWith("//")) u = "https:" + u
+            return u
+        }
+        return `https://${host || this.preferredCoverHost()}${p.pathQuery}`
+    }
+
+    // 单图床封面探测：Range 前 256KB（封面通常整张下完）
+    async _probeCoverHost(host, pathQuery, timeoutMs) {
+        let res
+        let timer
+        try {
+            res = await Promise.race([
+                Network.get(`https://${host}${pathQuery}`, {
+                    "Referer": this.baseUrl + "/",
+                    "User-Agent": Baozi.userAgent,
+                    "Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
+                    "Range": `bytes=0-${Baozi.probeBytes - 1}`,
+                }),
+                new Promise((_, reject) => {
+                    timer = setTimeout(() => reject(new Error(
+                        "封面探测超时")), timeoutMs)
+                }),
+            ])
+        } catch (e) {
+            throw e instanceof Error ? e.message : String(e)
+        } finally {
+            clearTimeout(timer)
+        }
+        if (res.status !== 200 && res.status !== 206) {
+            throw `返回 HTTP ${res.status}`
+        }
+        const headers = {}
+        for (const [k, v] of Object.entries(res.headers || {})) {
+            headers[k.toLowerCase()] = String(v)
+        }
+        const type = headers["content-type"] || ""
+        if (type && !/^image\//i.test(type)) {
+            throw `返回的不是图片（${type}）`
+        }
+        const range = /\/(\d+)\s*$/.exec(headers["content-range"] || "")
+        const total = range ? Number(range[1])
+            : Number(headers["content-length"]) || 0
+        if (total > 0 && total <= 128
+            && !pathQuery.includes("default_cover")) {
+            throw "返回的是占位小图"
+        }
+        return host
+    }
+
+    // 选封面图床：全封面共享一次竞速探测（宿主逐张调
+    // onThumbnailLoad 并等齐），胜出记住 10 分钟；全失败
+    // 返回 "" 且 2 分钟内不再探，避免每页列表都等超时
+    async pickCoverHost(pathQuery, originalHost) {
+        if (this._goodCoverHost
+            && Date.now() - (this._goodCoverAt || 0) < 10 * 60 * 1000) {
+            return this._goodCoverHost
+        }
+        if (this._coverProbeFailedAt
+            && Date.now() - this._coverProbeFailedAt < 2 * 60 * 1000) {
+            return ""
+        }
+        if (!this._coverProbePromise) {
+            const hosts = [...new Set([
+                this.rememberedCoverCdn(),
+                this.rememberedCdn(),
+                this.selectedCdn,
+                ...Baozi.cdnHosts,
+                originalHost,
+                Baozi.coverOriginHost,
+            ].filter(Boolean))]
+            this._coverProbePromise = (async () => {
+                const deadline = Date.now() + 6000
+                const pending = new Map()
+                for (const host of hosts) {
+                    const remain = deadline - Date.now()
+                    const p = this._probeCoverHost(
+                        host, pathQuery,
+                        Math.max(1000, Math.min(5000, remain)))
+                        .then(() => ({ ok: true }),
+                            (e) => ({ ok: false, error: String(e) }))
+                    pending.set(host, p)
+                }
+                while (pending.size) {
+                    const racers = [...pending.entries()]
+                        .map(([host, p]) => p.then((r) => ({ host, ...r })))
+                    const remain = deadline - Date.now()
+                    if (remain <= 0) break
+                    racers.push(new Promise((resolve) =>
+                        setTimeout(() => resolve({ timeout: true }),
+                            remain)))
+                    const r = await Promise.race(racers)
+                    if (r.timeout) break
+                    pending.delete(r.host)
+                    if (r.ok) {
+                        this.rememberCoverCdn(r.host)
+                        return r.host
+                    }
+                }
+                this._coverProbeFailedAt = Date.now()
+                return ""
+            })().finally(() => { this._coverProbePromise = null })
+        }
+        return this._coverProbePromise
+    }
 
     /* ---------- 请求：主域名错峰竞速 ---------- */
 
@@ -334,9 +502,8 @@ class Baozi extends ComicSource {
         if (!id || !title || /广告|廣告/.test(title)) return null
         const img = card.querySelector("amp-img")
             || card.querySelector("img")
-        let cover = this.trim(img && img.attributes
-            && (img.attributes.src || img.attributes["data-src"]))
-        if (cover.startsWith("//")) cover = "https:" + cover
+        const cover = this.rewriteCover(this.trim(img && img.attributes
+            && (img.attributes.src || img.attributes["data-src"])))
         const tags = card.querySelectorAll("div.tabs > span")
             .map((e) => this.trim(e.text)).filter(Boolean)
         const small = card.querySelector("small")
@@ -461,8 +628,8 @@ class Baozi extends ComicSource {
             title: this.trim(e.name),
             subTitle: this.trim(e.author),
             cover: e.topic_img
-                ? `https://static-tw.baozimh.com/cover/${e.topic_img}`
-                    + "?w=285&h=375&q=100"
+                ? `https://${this.preferredCoverHost()}`
+                    + `/cover/${e.topic_img}?w=285&h=375&q=100`
                 : "",
             tags: Array.isArray(e.type_names) ? e.type_names : [],
         })
@@ -706,13 +873,23 @@ class Baozi extends ComicSource {
             return { images: await this.rewriteImages(images) }
         },
 
-        onThumbnailLoad: async (url) => ({
-            url,
-            headers: {
+        // 封面改写到竞速胜出的正文图床（static-tw 在部分
+        // 网络下不通）；探测全失败退回原地址
+        onThumbnailLoad: async (url) => {
+            const headers = {
                 "Referer": this.baseUrl + "/",
                 "User-Agent": Baozi.userAgent,
-            },
-        }),
+            }
+            const p = this.splitCover(url)
+            if (!p) return { url, headers }
+            const host = await this.pickCoverHost(p.pathQuery, p.host)
+            return {
+                url: host
+                    ? `https://${host}${p.pathQuery}`
+                    : `https://${p.host}${p.pathQuery}`,
+                headers,
+            }
+        },
         onImageLoad: async (url) => ({
             url,
             headers: {
@@ -798,7 +975,7 @@ class Baozi extends ComicSource {
                     && (img.attributes.src || img.attributes["data-src"]))
                 if (src.includes("/cover/")) { cover = src; break }
             }
-            if (cover.startsWith("//")) cover = "https:" + cover
+            cover = this.rewriteCover(cover)
             const authorEl = doc.querySelector(".comics-detail__author")
             const author = this.trim(authorEl && authorEl.text)
             const tags = doc.querySelectorAll("div.tag-list > span")
@@ -901,6 +1078,8 @@ class Baozi extends ComicSource {
         this._goodCdn = host
         this._goodCdnFor = this.selectedCdn + "|" + this.imageQuality
         this._goodCdnAt = Date.now()
+        // 正文图床已实测可达，封面同路径互通，一并记住
+        this.rememberCoverCdn(host)
         try {
             this.saveData("_last_good_cdn", host)
             this.saveData("_last_good_cdn_for", this._goodCdnFor)
@@ -1194,7 +1373,7 @@ class Baozi extends ComicSource {
             default: "webmota.com",
         },
         cdn_domains: {
-            title: "图片图床（不可达自动换）",
+            title: "图片图床（正文/封面，不可达自动换）",
             type: "select",
             options: [
                 { value: "", text: "自动（竞速选快，推荐）" },
