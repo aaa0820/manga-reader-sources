@@ -35,19 +35,24 @@
  * - 阅读：旧格式章节（封面为数字文件名）游客可读，按目录
  *   序号探测页数（Range 请求判存在，避开占位图）；新版
  *   章节（$jp$ 哈希文件名）无法从封面推整章清单，官方
- *   chapter/v3 清单游客返回 401，需要在源设置填本人官方
- *   登录凭证（authToken，选填）才读得到，未填时中文报错
- *   说明，不静默空白、不编造页单。凭证只发给 API 入口。
+ *   chapter/v3 清单游客返回 401，需要登录才读得到。
+ * - 登录（v1.0.1）：源设置填栗子官方邮箱+密码点「登录」，
+ *   走官方 POST /app/api/user/login（JSON email/pwd，
+ *   签名路径同其他接口）换 token 存本机 saveData，
+ *   chapter/v3 自动带；token 过期/401 且存了账号密码时
+ *   自动重登一次。密码只存本机源设置、只发给 HTTPS API
+ *   入口（上游源用的 HTTP 登录入口不用，避免明文传密码；
+ *   HTTPS 入口实测错误账号返回 code 400「用户不存在」）。
+ *   手填 authToken 保留兜底（jwt:/Bearer 前缀兼容）。
  *
- * 未实现：账号登录流程、收藏同步、评论（漫读宿主暂未
- * 使用这些接口；authToken 需用户自行从官方 App 取得）。
+ * 未实现：收藏同步、评论（漫读宿主暂未使用这些接口）。
  */
 class Lizimh extends ComicSource {
     name = "栗子漫画"
 
     key = "lizimh"
 
-    version = "1.0.0"
+    version = "1.0.1"
 
     minAppVersion = "1.6.0"
 
@@ -802,27 +807,48 @@ class Lizimh extends ComicSource {
                 throw "该作品暂无可读章节（接口返回的目录为空），"
                     + "可能是尚未上架或已下架"
             }
-            // 填了官方凭证：优先官方图片清单（顺序最准，
-            // 新版哈希文件名章节只有这条路）
-            const token = this.authToken()
+            const info = Lizimh.imagePathInfo(cover)
+            const match = info.path
+                && /^(\/[^?#]*)\/(\d+)\.([A-Za-z0-9]+)$/.exec(info.path)
+            const needsLogin = !match || info.jp
+            // 有凭证：优先官方图片清单（顺序最准，新版哈希
+            // 文件名章节只有这条路）；没凭证但存了账号密码且
+            // 本章必须登录时，先自动登录再取清单
             let officialError = ""
+            let token = this.authToken()
+            if (!token && needsLogin && this.hasCredentials()) {
+                try { token = await this.login() } catch (e) {
+                    officialError = e instanceof Error ? e.message : String(e)
+                }
+            }
             if (token) {
                 try {
                     const images = await this.officialPics(chapterId, token)
                     if (images.length) return { images }
                 } catch (e) {
                     officialError = e instanceof Error ? e.message : String(e)
+                    // token 过期/失效且存了账号密码：自动重登一次
+                    if (Lizimh.isAuthError(officialError)
+                        && this.hasCredentials()) {
+                        try {
+                            const fresh = await this.login()
+                            const images = await this.officialPics(
+                                chapterId, fresh)
+                            if (images.length) return { images }
+                        } catch (e2) {
+                            officialError = e2 instanceof Error
+                                ? e2.message : String(e2)
+                        }
+                    }
                 }
             }
             // 游客路径：旧格式章节按封面目录序号探测
-            const info = Lizimh.imagePathInfo(cover)
-            const match = info.path
-                && /^(\/[^?#]*)\/(\d+)\.([A-Za-z0-9]+)$/.exec(info.path)
-            if (!match || info.jp) {
+            if (needsLogin) {
                 throw "这一章是新版图片格式，游客拿不到整章图片清单"
-                    + "（官方接口返回 401）。请在源设置里填本人官方"
-                    + "登录凭证（authToken）后再读，或先读旧章节"
-                    + (officialError ? `。官方清单失败原因：${officialError}` : "")
+                    + "（官方接口返回 401）。请在源设置里填栗子官方"
+                    + "邮箱和密码并点「登录」（或手填 authToken 凭证）"
+                    + "后再读，或先读旧章节"
+                    + (officialError ? `。失败原因：${officialError}` : "")
             }
             const images = await this.probePages(match[1], match[3])
             if (!images.length) {
@@ -853,11 +879,177 @@ class Lizimh extends ComicSource {
         },
     }
 
+    static normalizeToken(value) {
+        return String(value || "")
+            .replace(/^jwt:\s*/i, "").replace(/^Bearer\s+/i, "").trim()
+    }
+
+    static isAuthError(message) {
+        return /401|无权限|凭证已失效|登录已过期|未登录/.test(
+            String(message || ""))
+    }
+
+    manualToken() {
+        try {
+            return Lizimh.normalizeToken(this.loadSetting("authToken"))
+        } catch (e) { return "" }
+    }
+
+    // 当前可用凭证：登录换的 token 优先，手填 authToken 兜底；
+    // 点过退出登录后，退出前那份手填凭证不再自动启用
+    // （换一份新的或重新登录即可）
     authToken() {
         try {
-            return String(this.loadSetting("authToken") || "")
-                .replace(/^jwt:\s*/i, "").replace(/^Bearer\s+/i, "").trim()
-        } catch (e) { return "" }
+            let session = this.loadData("officialSession_v1")
+            if (typeof session === "string") session = JSON.parse(session)
+            if (session && typeof session.token === "string"
+                && session.token) {
+                return Lizimh.normalizeToken(session.token)
+            }
+        } catch (e) { /* 会话读不到就看手填 */ }
+        const manual = this.manualToken()
+        if (!manual) return ""
+        try {
+            const blocked = this.loadData("_logout_manual_hash")
+            if (blocked && blocked === Lizimh.tokenHash(manual)) return ""
+        } catch (e) { /* 读不到退出标记就用手填 */ }
+        return manual
+    }
+
+    static tokenHash(token) {
+        return Convert.hexEncode(Convert.md5(
+            Convert.encodeUtf8(token))).toLowerCase()
+    }
+
+    credentials() {
+        try {
+            return {
+                email: String(this.loadSetting("accountEmail") || "").trim(),
+                password: String(
+                    this.loadSetting("accountPassword") || "").trim(),
+            }
+        } catch (e) { return { email: "", password: "" } }
+    }
+
+    hasCredentials() {
+        const c = this.credentials()
+        return !!(c.email && c.password)
+    }
+
+    // 官方邮箱密码登录换 token。只走 HTTPS API 入口，
+    // 密码不进日志、不回显；业务拒绝（账号不存在/密码错）
+    // 直接中文报错不换入口重试，网络失败才换入口/TXT 恢复
+    async login(account, password) {
+        if (this._loginBusy) throw "正在登录，请稍候"
+        const saved = this.credentials()
+        const email = String(account ?? saved.email).trim()
+        const pwd = String(password ?? saved.password).trim()
+        if (!email || !pwd) {
+            throw "请先在源设置里填栗子官方邮箱和密码，再点登录"
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            throw "栗子官方登录使用邮箱，请填写完整邮箱地址"
+        }
+        this._loginBusy = true
+        try {
+            let lastError = ""
+            let bases = this.candidateApis()
+            for (let round = 0; round < 2; round++) {
+                for (const base of bases) {
+                    let res
+                    try {
+                        res = await Lizimh.postJson(
+                            base + Lizimh.signedPath("/app/api/user/login"),
+                            { email, pwd })
+                    } catch (e) {
+                        lastError = e instanceof Error ? e.message : String(e)
+                        continue
+                    }
+                    let json = null
+                    try { json = JSON.parse(res.body) } catch (e) { }
+                    const token = json && json.data
+                        && typeof json.data.token === "string"
+                        ? Lizimh.normalizeToken(json.data.token) : ""
+                    if (token && res.status >= 200 && res.status < 300
+                        && !(typeof json.code === "number"
+                            && (json.code < 200 || json.code >= 300))) {
+                        this._officialCache = {}
+                        try {
+                            this.saveData("officialSession_v1", {
+                                token, legacy: false, createdAt: Date.now(),
+                            })
+                            this.deleteData("_logout_manual_hash")
+                        } catch (e) { /* 存不住本次仍可用 */ }
+                        return token
+                    }
+                    if (res.status === 429) {
+                        throw "登录请求过于频繁，请稍后再试"
+                    }
+                    if (res.status >= 400 && res.status < 500) {
+                        const msg = json && typeof json.msg === "string"
+                            ? json.msg.slice(0, 60) : ""
+                        throw "登录未成功"
+                            + (msg ? `（${msg}）` : "")
+                            + "，请核对栗子邮箱和密码或账号状态"
+                    }
+                    lastError = `入口 ${base} 返回 HTTP ${res.status}`
+                }
+                if (round === 0) {
+                    const discovered = await this.discoverApi()
+                    if (!discovered) break
+                    bases = [discovered]
+                }
+            }
+            throw "登录连接失败"
+                + (lastError ? `（${lastError}）` : "")
+                + "，请检查网络后重试"
+        } finally {
+            this._loginBusy = false
+        }
+    }
+
+    static async postJson(url, data) {
+        const headers = Lizimh.apiHeaders(
+            { "Content-Type": "application/json" })
+        const body = JSON.stringify(data)
+        const send = typeof Network.sendRequest === "function"
+            ? Network.sendRequest("POST", url, headers, body)
+            : Network.post(url, headers, body)
+        let timer
+        try {
+            return await Promise.race([
+                send,
+                new Promise((_, reject) => {
+                    timer = setTimeout(() => reject(new Error(
+                        "连接超时（20 秒无响应）")), 20000)
+                }),
+            ])
+        } finally {
+            clearTimeout(timer)
+        }
+    }
+
+    logout() {
+        this._officialCache = {}
+        try { this.deleteData("officialSession_v1") } catch (e) { }
+        try {
+            const manual = this.manualToken()
+            if (manual) {
+                this.saveData("_logout_manual_hash",
+                    Lizimh.tokenHash(manual))
+            }
+        } catch (e) { /* 标记存不住不影响退出会话 */ }
+    }
+
+    // Venera 账号接口兼容（漫读宿主暂无账号界面，
+    // 主要靠源设置的邮箱/密码输入框 + 登录按钮）
+    account = {
+        login: async (account, password) => {
+            await this.login(account, password)
+            return true
+        },
+        logout: () => this.logout(),
+        registerWebsite: null,
     }
 
     // 章节序號 key → 真正章节 id（旧进度存的章节 id 原样返回）
@@ -1197,13 +1389,44 @@ class Lizimh extends ComicSource {
             ],
             default: "300",
         },
-        authToken: {
-            title: "官方登录凭证（选填）",
+        accountEmail: {
+            title: "栗子官方邮箱（选填）",
             type: "input",
             default: "",
-            description: "新版章节（哈希文件名）游客拿不到图片清单，"
-                + "填本人官方 App 的 authorization 值后可读；"
-                + "只发给栗子 API 入口，仍受账号阅读权限限制。",
+            description: "新版章节需登录：填官方邮箱和密码后点"
+                + "「登录栗子账号」，之后自动保持登录、过期自动重登。",
+        },
+        accountPassword: {
+            title: "栗子官方密码（选填）",
+            type: "input",
+            default: "",
+            description: "只存本机、只发给栗子 HTTPS API 入口。",
+        },
+        loginAccount: {
+            title: "登录栗子账号",
+            type: "callback",
+            buttonText: "登录",
+            callback: async () => {
+                await this.login()
+                UI.showMessage("栗子漫画登录成功，新版章节可读了")
+            },
+        },
+        logoutAccount: {
+            title: "退出栗子登录",
+            type: "callback",
+            buttonText: "退出",
+            callback: () => {
+                this.logout()
+                UI.showMessage("已退出栗子登录")
+            },
+        },
+        authToken: {
+            title: "官方凭证（手填兜底，选填）",
+            type: "input",
+            default: "",
+            description: "不想填账号密码时，也可手填本人官方 App 的"
+                + " authorization 值；只发给栗子 API 入口，"
+                + "仍受账号阅读权限限制。",
         },
         clearCache: {
             title: "清理阅读缓存",
