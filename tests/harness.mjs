@@ -1,0 +1,281 @@
+// 本地测试 harness：模拟漫读宿主（src/sources/venera.ts）注入的全局 API，
+// 加载 ../copymanga.js 并跑一遍完整链路。
+//
+//   node tests/harness.mjs          真实接口实测（发现→搜索→分类→详情→章节→图片）
+//   node tests/harness.mjs --mock   离线 mock 测试（域名归一化、报错映射、
+//                                   章节分页、图片排序、选项 token 映射）
+//
+// 真实接口请求之间间隔 1.1 秒，模拟宿主对 api.copy2000.online 的串行节流队列。
+import { readFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const code = readFileSync(join(here, "..", "copymanga.js"), "utf8");
+const mockMode = process.argv.includes("--mock");
+
+/* ---------- 宿主 API 模拟（与 venera.ts instantiate 一致） ---------- */
+
+class Comic {
+  constructor(o = {}) { Object.assign(this, o); this.id = String(o.id ?? ""); this.title = String(o.title ?? ""); }
+}
+class ComicDetails {
+  constructor(o = {}) { Object.assign(this, o); }
+}
+const Convert = {
+  encodeUtf8: (s) => new TextEncoder().encode(s).buffer,
+  decodeUtf8: (b) => new TextDecoder().decode(b),
+  encodeBase64: (b) => Buffer.from(b).toString("base64"),
+  decodeBase64: (s) => Uint8Array.from(Buffer.from(s, "base64")).buffer,
+  hmacString: (key, value, hash) =>
+    createHmac(hash, Buffer.from(key)).update(Buffer.from(value)).digest("hex"),
+};
+
+const storedSettings = {}; // 测试可改，模拟用户设置
+const storedData = {};
+class ComicSource {
+  name = ""; key = ""; version = ""; minAppVersion = ""; url = "";
+  loadSetting(k) {
+    if (k in storedSettings && storedSettings[k] != null) return storedSettings[k];
+    const cur = this.settings?.[k];
+    if (cur != null && typeof cur !== "object") return cur;
+    return cur?.default ?? cur?.defaultValue ?? null;
+  }
+  loadData(k) { return storedData[k] ?? null; }
+  saveData(k, v) { storedData[k] = v; }
+  deleteData(k) { delete storedData[k]; }
+}
+
+let mockHandler = null;
+let lastRequestAt = 0;
+const requestLog = [];
+const Network = {
+  async get(url, headers) {
+    requestLog.push(url);
+    if (mockMode) {
+      const r = mockHandler(url, headers);
+      return { status: r.status ?? 200, headers: {}, body: JSON.stringify(r.body) };
+    }
+    const wait = lastRequestAt + 1100 - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    lastRequestAt = Date.now();
+    const res = await fetch(url, { headers });
+    return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() };
+  },
+};
+
+function loadSource() {
+  const m = code.match(/class\s+([A-Za-z_$][\w$]*)\s+extends\s+ComicSource/);
+  if (!m) throw new Error("找不到 class X extends ComicSource");
+  const host = {
+    ComicSource, Comic, ComicDetails, Network, Convert,
+    APP: { version: "1.6.0", locale: "zh_CN", platform: "android" },
+    randomInt: (min, max) => Math.floor(Math.random() * (max - min + 1)) + min,
+    console,
+  };
+  const names = Object.keys(host);
+  const Cls = new Function(...names, `"use strict";\n${code}\nreturn ${m[1]};`)(
+    ...names.map((n) => host[n]));
+  const inst = new Cls();
+  inst.init?.();
+  return inst;
+}
+
+/* ---------- 断言小工具 ---------- */
+
+let failures = 0;
+function check(label, cond, extra = "") {
+  console.log(`${cond ? "✓" : "✗"} ${label}${extra ? " — " + extra : ""}`);
+  if (!cond) failures++;
+}
+
+/* ---------- mock 测试 ---------- */
+
+async function runMock() {
+  const src = loadSource();
+  check("元信息", src.key === "copy_manga" && src.name === "拷贝漫画" && !!src.version,
+    `key=${src.key} version=${src.version}`);
+
+  // 域名归一化：默认值、null、带协议头、空值
+  check("默认域名", src.apiUrl === "https://api.copy2000.online", src.apiUrl);
+  storedSettings.base_url = "null";
+  check("base_url=null 回退默认（不再拼 https://null/）",
+    src.apiUrl === "https://api.copy2000.online", src.apiUrl);
+  storedSettings.base_url = "https://api.example.com/path";
+  check("带协议头/路径的域名归一化", src.apiUrl === "https://api.example.com", src.apiUrl);
+  storedSettings.base_url = "";
+  check("空域名回退默认", src.apiUrl === "https://api.copy2000.online", src.apiUrl);
+  delete storedSettings.base_url;
+
+  const comicItem = (i) => ({
+    comic: {
+      path_word: `comic${i}`, name: `漫画${i}`, cover: `https://img.example/${i}.jpg`,
+      author: [{ name: "作者甲", path_word: "authorjia" }],
+      theme: [{ name: "冒險" }], datetime_updated: "2026-12-20",
+    },
+  });
+
+  mockHandler = (url) => {
+    if (url.includes("/h5/homeIndex")) {
+      return { body: { results: {
+        recComics: { list: [comicItem(1), comicItem(2)] },
+        hotComics: [comicItem(3)],
+        newComics: [], finishComics: { list: [] },
+        rankDayComics: { list: [comicItem(4)] },
+        rankWeekComics: { list: [] }, rankMonthComics: { list: [] },
+      } } };
+    }
+    if (url.includes("/api/v3/ranks")) {
+      if (!url.includes("audience_type=female") || !url.includes("date_type=week")) {
+        return { status: 500, body: {} };
+      }
+      return { body: { results: { list: [comicItem(5)], total: 65 } } };
+    }
+    if (url.includes("/api/v3/comics?")) {
+      if (!url.includes("ordering=-popular") || !url.includes("theme=maoxian") || !url.includes("top=japan")) {
+        return { status: 500, body: {} };
+      }
+      return { body: { results: { list: [comicItem(6)], total: 31 } } };
+    }
+    if (url.includes("/search/comic")) {
+      return { body: { results: { list: [comicItem(7)], total: 1 } } };
+    }
+    if (url.includes("/comic2/comic1")) {
+      return { body: { results: {
+        comic: {
+          name: "漫画1", cover: "https://img.example/1.jpg", brief: "简介",
+          author: [{ name: "作者甲", path_word: "authorjia" }],
+          theme: [{ name: "冒險" }], datetime_updated: "2026-12-20",
+          status: { display: "連載中" }, uuid: "uuid-comic1",
+        },
+        groups: { default: { name: "默认", path_word: "default" } },
+      } } };
+    }
+    if (url.includes("/group/default/chapters")) {
+      const offset = Number(new URL(url).searchParams.get("offset"));
+      const total = 150; // >100，验证分页
+      const list = Array.from(
+        { length: Math.min(100, total - offset) },
+        (_, i) => ({ uuid: `ep${offset + i + 1}`, name: `第${offset + i + 1}话` }));
+      return { body: { results: { list, total } } };
+    }
+    if (url.includes("/chapter2/ep1")) {
+      return { body: { results: { chapter: {
+        contents: [
+          { url: "https://img.example/b.c800x.jpg" },
+          { url: "https://img.example/a.c800x.png" },
+          { url: "https://img.example/c.c800x.jpg" },
+        ],
+        words: [1, 0, 2], // 真实顺序 a,b,c
+      } } } };
+    }
+    return { status: 404, body: {} };
+  };
+
+  const explore = await src.explore[0].load(null);
+  check("发现页分组", explore["推荐"]?.length === 2 && explore["热门"]?.length === 1
+    && explore["今日排行"]?.length === 1 && !("最新" in explore),
+    Object.keys(explore).join("/"));
+
+  const rank = await src.categoryComics.load("排行", "ranking", ["female", "week"], 1);
+  check("排行选项映射 + maxPage", rank.comics.length === 1 && rank.maxPage === 3,
+    `maxPage=${rank.maxPage}`);
+
+  const theme = await src.categoryComics.load("冒險", "maoxian", ["japan", "desc_popular"], 1);
+  check("主题分类排序 token 映射", theme.comics.length === 1 && theme.maxPage === 2);
+
+  const search = await src.search.load("漫画", [""], 1);
+  check("搜索", search.comics.length === 1 && search.comics[0].id === "comic7");
+
+  const detail = await src.comic.loadInfo("comic1");
+  check("详情", detail.title === "漫画1" && detail.tags["作者"][0] === "作者甲");
+  check("章节分页拉全（150 章，单分组直接给 Map）",
+    detail.chapters instanceof Map && detail.chapters.size === 150,
+    `size=${detail.chapters.size}`);
+
+  const ep = await src.comic.loadEp("comic1", "ep1");
+  check("图片按 words 排序 + 质量改写",
+    ep.images.join(",") ===
+    "https://img.example/a.c1500x.webp,https://img.example/b.c1500x.webp,https://img.example/c.c1500x.webp",
+    ep.images.join(","));
+
+  // 报错映射
+  for (const [status, keyword] of [[210, "限流"], [401, "登录"], [403, "地区"], [404, "下架"]]) {
+    mockHandler = () => ({ status, body: { message: "x" } });
+    let msg = "";
+    try { await src.search.load("x", [""], 1); } catch (e) { msg = String(e); }
+    check(`HTTP ${status} 中文报错`, msg.includes(keyword), msg);
+  }
+  mockHandler = () => ({ body: { results: null, message: "gone" } });
+  let msg = "";
+  try { await src.search.load("x", [""], 1); } catch (e) { msg = String(e); }
+  check("空 results 中文报错", msg.includes("空数据") && msg.includes("gone"), msg);
+}
+
+/* ---------- 真实接口实测 ---------- */
+
+async function runLive() {
+  const src = loadSource();
+  console.log(`源：${src.name} key=${src.key} version=${src.version} apiUrl=${src.apiUrl}`);
+
+  const explore = await src.explore[0].load(null);
+  const parts = Object.entries(explore).map(([t, list]) => `${t}:${list.length}`);
+  check("发现页", parts.length > 0, parts.join(" "));
+  const first = Object.values(explore)[0][0];
+  console.log(`  首本：《${first.title}》id=${first.id} 作者=${first.subTitle ?? "-"} 封面=${first.cover ? "有" : "无"}`);
+
+  const keyword = first.title.slice(0, 4);
+  const search = await src.search.load(keyword, [""], 1);
+  check(`搜索「${keyword}」`, search.comics.length > 0,
+    `${search.comics.length} 条，maxPage=${search.maxPage}`);
+
+  const rank = await src.categoryComics.load("排行", "ranking", ["male", "day"], 1);
+  check("排行（男频/上升最快）", rank.comics.length > 0, `${rank.comics.length} 条`);
+
+  const theme = await src.categoryComics.load("冒險", "maoxian", ["", "desc_time"], 1);
+  check("主题分类（冒險）", theme.comics.length > 0, `${theme.comics.length} 条`);
+
+  const detail = await src.comic.loadInfo(first.id);
+  const chapters = detail.chapters instanceof Map
+    && [...detail.chapters.values()].every((v) => typeof v === "string")
+    ? detail.chapters
+    : [...detail.chapters.values()][0];
+  check("详情", !!detail.title, `《${detail.title}》标签=${JSON.stringify(detail.tags)}`);
+  check("章节列表", chapters.size > 0, `${chapters.size} 章`);
+  const [epId, epTitle] = [...chapters.entries()][0];
+  console.log(`  第一章：${epTitle}（${epId}）`);
+
+  const ep = await src.comic.loadEp(first.id, epId);
+  check("阅读页图片列表", ep.images.length > 0 && ep.images.every(Boolean),
+    `${ep.images.length} 张，首图 ${ep.images[0]}`);
+
+  // 首图可达性（图床是否需要请求头）
+  try {
+    const res = await fetch(ep.images[0], { headers: { Range: "bytes=0-1023" } });
+    console.log(`  首图 HTTP ${res.status} content-type=${res.headers.get("content-type")}`);
+    check("首图可直接加载（无需防盗链头）", res.status === 200 || res.status === 206);
+  } catch (e) {
+    check("首图可直接加载", false, String(e));
+  }
+  if (first.cover) {
+    try {
+      const res = await fetch(first.cover, { headers: { Range: "bytes=0-1023" } });
+      console.log(`  封面 HTTP ${res.status} content-type=${res.headers.get("content-type")}`);
+      check("封面可直接加载", res.status === 200 || res.status === 206);
+    } catch (e) {
+      check("封面可直接加载", false, String(e));
+    }
+  }
+}
+
+try {
+  if (mockMode) await runMock();
+  else await runLive();
+} catch (e) {
+  failures++;
+  console.log("✗ 链路中断：", e instanceof Error ? e.message : String(e));
+  console.log("  已发请求：", requestLog.join("\n    "));
+}
+console.log(failures ? `\n${failures} 项失败` : "\n全部通过");
+process.exit(failures ? 1 : 0);
