@@ -21,10 +21,13 @@
  * - 自定义域名 403 而 workers.dev 地址正常：自己
  *   zone 的 Bot Fight/WAF 拦了当前出口，改填
  *   workers.dev 地址或关该子域名的 Bot 规则。
- * - Range 探测能过、整图 GET 403（真机实测）：客户
- *   端无 Range 时本脚本向图床合成 Range: bytes=0-
- *   取整图，再把上游 206 转回 200 给客户端；403/404
- *   不进缓存，避免一次拦截被缓存成持续 403。
+ * - 有界 Range 探测能过、整图 GET / 开放 Range
+ *   bytes=0- 403（真机实测，2026-12-20）：源探测发
+ *   bytes=0-262143 能过，阅读器无 Range 或 bytes=0-
+ *   都被拦，差别只在 Range 是否有上界。本脚本因此
+ *   一律按 256KB 有界分片向图床取图、顺序拼回整图
+ *   再回客户端（客户端自带的有界 Range 原样透传）；
+ *   403/404 不进缓存，避免一次拦截被缓存成持续 403。
  *
  * 安全：只转发下面白名单域名（哔哩图床 + 站点封面
  * 域名）的 https 图片请求，其它一律 403，防 SSRF 与
@@ -94,21 +97,22 @@ const CF_CACHE = {
   },
 };
 
-async function fetchUpstream(request, url, combo) {
+const CHUNK_BYTES = 262144; // 与源内探测的 256KB 一致
+const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+
+// 单次上游请求：range 必须是有界的 bytes=a-b（或探测
+// 透传的有界 Range），绝不发无 Range / bytes=a-，
+// 真机实测那两种形态会被图床 403。
+async function fetchUpstream(url, combo, range, method) {
   const headers = new Headers(combo);
   headers.set("Accept",
     "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
   headers.set("Sec-Fetch-Dest", "image");
   headers.set("Sec-Fetch-Mode", "no-cors");
   headers.set("Sec-Fetch-Site", "cross-site");
-  // 真机实测：Range 探测经代理能过、整图 GET 被 403。
-  // 客户端无 Range 时合成 bytes=0- 向图床取整图，
-  // 回客户端时再把 206 转 200（见下方响应处理）；
-  // 客户端自带 Range 时原样透传。
-  const range = request.headers.get("Range");
-  headers.set("Range", range || "bytes=0-");
+  headers.set("Range", range);
   let upstream = await fetch(url.toString(), {
-    method: request.method,
+    method,
     headers,
     redirect: "manual",
     cf: CF_CACHE,
@@ -123,13 +127,50 @@ async function fetchUpstream(request, url, combo) {
         { status: 403 });
     }
     upstream = await fetch(next.toString(), {
-      method: request.method,
+      method,
       headers,
       redirect: "manual",
       cf: CF_CACHE,
     });
   }
   return upstream;
+}
+
+// 取一个分片：403 时依次换请求头组合；返回胜出组合，
+// 后续分片优先用它。抛错只在网络层全失败时。
+async function fetchChunk(url, range, method, firstCombo) {
+  const order = [firstCombo,
+    ...HEADER_COMBOS.filter((c) => c !== firstCombo)];
+  let upstream = null;
+  let lastError = null;
+  for (const combo of order) {
+    try {
+      upstream = await fetchUpstream(url, combo, range, method);
+    } catch (e) {
+      lastError = e;
+      continue;
+    }
+    if (upstream.status !== 403) return { upstream, combo };
+  }
+  if (upstream) return { upstream, combo: order[order.length - 1] };
+  throw lastError || new Error("upstream fetch failed");
+}
+
+function diagnostic(request, status) {
+  const colo = (request.cf && request.cf.colo) || "?";
+  const country = (request.cf && request.cf.country) || "?";
+  return new Response(
+    "upstream HTTP " + status
+    + " (colo=" + colo + " country=" + country + ")",
+    {
+      status,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Imgproxy-Upstream-Status": String(status),
+        "X-Imgproxy-Colo": colo,
+      },
+    });
 }
 
 export default {
@@ -151,70 +192,115 @@ export default {
       return new Response("host not allowed", { status: 403 });
     }
 
-    let upstream = null;
-    let lastError = null;
-    for (const combo of HEADER_COMBOS) {
-      try {
-        upstream = await fetchUpstream(request, url, combo);
-      } catch (e) {
-        lastError = e;
-        continue;
+    const clientRange = request.headers.get("Range") || "";
+    const bounded = /^bytes=(\d+)-(\d+)$/.exec(clientRange.trim());
+    const open = /^bytes=(\d+)-$/.exec(clientRange.trim());
+
+    try {
+      // 客户端自带的有界 Range（源的 256KB 探测）原样透传
+      if (bounded) {
+        const { upstream } = await fetchChunk(
+          url, clientRange.trim(), request.method, HEADER_COMBOS[0]);
+        if (upstream.status >= 400) {
+          return diagnostic(request, upstream.status);
+        }
+        const out = new Headers();
+        for (const name of ["content-type", "content-length",
+          "content-range", "accept-ranges", "etag", "last-modified"]) {
+          const value = upstream.headers.get(name);
+          if (value) out.set(name, value);
+        }
+        out.set("Cache-Control", "public, max-age=86400");
+        out.set("Access-Control-Allow-Origin", "*");
+        return new Response(
+          request.method === "HEAD" ? null : upstream.body,
+          { status: upstream.status, headers: out });
       }
-      // 只有 403 换组合有意义，其它状态直接透传
-      if (upstream.status !== 403) break;
-    }
-    if (!upstream) {
+
+      // 无 Range / 开放 Range（阅读器整图）：按 256KB
+      // 有界分片顺序取齐再拼回。顺序而非并发，避免
+      // 并发请求触发图床风控。
+      const startAt = open ? Number(open[1]) : 0;
+      let combo = HEADER_COMBOS[0];
+      let first = await fetchChunk(url,
+        "bytes=" + startAt + "-" + (startAt + CHUNK_BYTES - 1),
+        "GET", combo);
+      combo = first.combo;
+      let upstream = first.upstream;
+      if (upstream.status >= 400) {
+        return diagnostic(request, upstream.status);
+      }
+      const out = new Headers();
+      for (const name of ["content-type", "etag", "last-modified"]) {
+        const value = upstream.headers.get(name);
+        if (value) out.set(name, value);
+      }
+      out.set("Cache-Control", "public, max-age=86400");
+      out.set("Access-Control-Allow-Origin", "*");
+      out.set("Accept-Ranges", "bytes");
+
+      // 上游忽略 Range 直接回 200 整图：原样回
+      if (upstream.status === 200) {
+        const len = upstream.headers.get("content-length");
+        if (len) out.set("content-length", len);
+        return new Response(
+          request.method === "HEAD" ? null : upstream.body,
+          { status: 200, headers: out });
+      }
+      const cr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
+        (upstream.headers.get("content-range") || "").trim());
+      if (!cr || Number(cr[1]) !== startAt) {
+        // 分片形态异常，不冒充整图
+        return diagnostic(request, 502);
+      }
+      const total = Number(cr[3]);
+      if (total > MAX_IMAGE_BYTES || startAt >= total) {
+        return diagnostic(request, 502);
+      }
+      const parts = [new Uint8Array(await upstream.arrayBuffer())];
+      let received = startAt + parts[0].length;
+      while (received < total) {
+        const endAt = Math.min(received + CHUNK_BYTES, total) - 1;
+        const next = await fetchChunk(url,
+          "bytes=" + received + "-" + endAt, "GET", combo);
+        combo = next.combo;
+        upstream = next.upstream;
+        if (upstream.status >= 400) {
+          return diagnostic(request, upstream.status);
+        }
+        const ncr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
+          (upstream.headers.get("content-range") || "").trim());
+        if (upstream.status !== 206 || !ncr
+          || Number(ncr[1]) !== received
+          || Number(ncr[3]) !== total) {
+          return diagnostic(request, 502);
+        }
+        const buf = new Uint8Array(await upstream.arrayBuffer());
+        if (!buf.length) return diagnostic(request, 502);
+        parts.push(buf);
+        received += buf.length;
+      }
+      const body = new Uint8Array(total - startAt);
+      let offset = 0;
+      for (const part of parts) {
+        body.set(part.subarray(0, body.length - offset), offset);
+        offset += Math.min(part.length, body.length - offset);
+      }
+      out.set("content-length", String(body.length));
+      if (open) {
+        out.set("content-range",
+          "bytes " + startAt + "-" + (total - 1) + "/" + total);
+        return new Response(
+          request.method === "HEAD" ? null : body,
+          { status: 206, headers: out });
+      }
+      return new Response(
+        request.method === "HEAD" ? null : body,
+        { status: 200, headers: out });
+    } catch (e) {
       return new Response("upstream fetch failed"
-        + (lastError ? ": " + String(lastError).slice(0, 80) : ""),
+        + (e ? ": " + String(e).slice(0, 80) : ""),
         { status: 502 });
     }
-    if (upstream.status >= 400) {
-      // 回诊断摘要而不是上游整页，源报错能直接区分
-      // 是 Worker 出口被拦还是白名单/参数问题
-      const colo = (request.cf && request.cf.colo) || "?";
-      const country = (request.cf && request.cf.country) || "?";
-      return new Response(
-        "upstream HTTP " + upstream.status
-        + " (colo=" + colo + " country=" + country + ")",
-        {
-          status: upstream.status,
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8",
-            "Cache-Control": "no-store",
-            "X-Imgproxy-Upstream-Status": String(upstream.status),
-            "X-Imgproxy-Colo": colo,
-          },
-        });
-    }
-
-    const out = new Headers();
-    for (const name of ["content-type", "content-length",
-      "content-range", "accept-ranges", "etag", "last-modified"]) {
-      const value = upstream.headers.get(name);
-      if (value) out.set(name, value);
-    }
-    out.set("Cache-Control", "public, max-age=86400");
-    out.set("Access-Control-Allow-Origin", "*");
-
-    // 合成 Range 取回的整图：上游 206 且 content-range
-    // 覆盖全长时转回 200，content-length 用总长，去掉
-    // content-range/accept-ranges，免得客户端按分片
-    // 响应处理整图。客户端自带 Range 的 206 原样透传；
-    // 上游没给全长（分片被截断）时也原样透传不冒充整图。
-    let status = upstream.status;
-    if (!request.headers.get("Range") && status === 206) {
-      const match = /^bytes 0-(\d+)\/(\d+)$/.exec(
-        (upstream.headers.get("content-range") || "").trim());
-      if (match && Number(match[1]) === Number(match[2]) - 1) {
-        status = 200;
-        out.set("content-length", match[2]);
-        out.delete("content-range");
-        out.delete("accept-ranges");
-      }
-    }
-    return new Response(upstream.body, {
-      status,
-      headers: out,
-    });
   },
 };
