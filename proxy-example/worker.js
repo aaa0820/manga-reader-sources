@@ -26,7 +26,9 @@
  *   bytes=0-262143 能过，阅读器无 Range 或 bytes=0-
  *   都被拦，差别只在 Range 是否有上界。本脚本因此
  *   一律按 256KB 有界分片向图床取图、顺序拼回整图
- *   再回客户端（客户端自带的有界 Range 原样透传）；
+ *   再回客户端。客户端 start=0 的有界 Range（源探测
+ *   与阅读器 v1.0.5 形态）同样回 200 整图，不透传
+ *   分片；start>0 的有界 Range 原样透传 206。
  *   403/404 不进缓存，避免一次拦截被缓存成持续 403。
  *
  * 安全：只转发下面白名单域名（哔哩图床 + 站点封面
@@ -197,8 +199,9 @@ export default {
     const open = /^bytes=(\d+)-$/.exec(clientRange.trim());
 
     try {
-      // 客户端自带的有界 Range（源的 256KB 探测）原样透传
-      if (bounded) {
+      // 客户端有界 Range start>0 原样透传；start=0
+      // （源探测/阅读器 v1.0.5）走下方分片拼整图回 200
+      if (bounded && Number(bounded[1]) > 0) {
         const { upstream } = await fetchChunk(
           url, clientRange.trim(), request.method, HEADER_COMBOS[0]);
         if (upstream.status >= 400) {
@@ -217,10 +220,11 @@ export default {
           { status: upstream.status, headers: out });
       }
 
-      // 无 Range / 开放 Range（阅读器整图）：按 256KB
+      // 无 Range / 开放 Range / start=0 有界 Range：
+      // 按 256KB
       // 有界分片顺序取齐再拼回。顺序而非并发，避免
       // 并发请求触发图床风控。
-      const startAt = open ? Number(open[1]) : 0;
+      const startAt = open ? Number(open[1]) : 0; // bounded start=0 同样从 0 拼整图
       let combo = HEADER_COMBOS[0];
       let first = await fetchChunk(url,
         "bytes=" + startAt + "-" + (startAt + CHUNK_BYTES - 1),
