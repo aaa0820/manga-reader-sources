@@ -404,7 +404,7 @@ async function mockTests() {
   mockHandler = baseMock;
   const src = loadSource();
   check("key/version/isAdult", src.key === "bilimanga"
-    && src.version === "1.0.4" && src.isAdult === true);
+    && src.version === "1.0.5" && src.isAdult === true);
   check("night cookie 已种", Object.values(cookieJar).flat()
     .some((c) => c.name === "night" && c.value === "0"));
 
@@ -743,13 +743,13 @@ async function mockTests() {
   const imgCfgP1 = await srcP1.comic.onImageLoad(
     epP1.images[0], "1601", "132012");
   check("已代理URL不重复代理", imgCfgP1.url === epP1.images[0]);
-  check("代理正文带Range整图", imgCfgP1.headers.Range === "bytes=0-",
+  check("代理正文带界Range", imgCfgP1.headers.Range === "bytes=0-262143",
     JSON.stringify(imgCfgP1.headers));
   const thumbP1 = await srcP1.comic.onThumbnailLoad(
     "https://www.bilimanga.net/files/cartoon/image/1/1601/1601s.jpg?123");
   check("封面走代理", thumbP1.url.startsWith(
     "https://img.example.com/?url="), thumbP1.url);
-  check("代理封面带Range整图", thumbP1.headers.Range === "bytes=0-");
+  check("代理封面带界Range", thumbP1.headers.Range === "bytes=0-262143");
 
   // 代理失败 -> 回退直连组合成功，路径记 direct
   resetState();
