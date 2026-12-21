@@ -20,11 +20,11 @@ https://raw.githubusercontent.com/aaa0820/manga-reader-sources/main/index.json
 ## 如何添加（漫读 App 内）
 
 1. 打开漫读 → 源管理 → 添加源库，粘贴上面的 `index.json` 地址。
-2. 在源库列表里点要装的源添加（如「拷贝漫画」「绅士漫画」「禁漫天堂」「栗子漫画」「嬉皮漫画」「包子漫画」「哔咔漫画」「哔哩漫画」「H-Comic」）。
+2. 在源库列表里点要装的源添加（如「拷贝漫画」「绅士漫画」「禁漫天堂」「栗子漫画」「嬉皮漫画」「包子漫画」「哔咔漫画」「哔哩漫画」「H-Comic」「再漫画」）。
 3. 回到首页/浏览页，源切换里选该源即可。
 
 注意：本源库各源的 key 沿用官方/上游源的 key（拷贝 `copy_manga`、
-绅士 `wnacg`、禁漫 `jm`、栗子 `lizimh`、嬉皮 `hipmh`、包子 `baozi`、哔咔 `picacg`、哔哩漫画 `bilimanga`、H-Comic `hcomic`）。如果手机里已经装了官方/上游源库的同名源，添加本源会
+绅士 `wnacg`、禁漫 `jm`、栗子 `lizimh`、嬉皮 `hipmh`、包子 `baozi`、哔咔 `picacg`、哔哩漫画 `bilimanga`、H-Comic `hcomic`、再漫画 `zaimanhua`）。如果手机里已经装了官方/上游源库的同名源，添加本源会
 作为更新替换它，书架、阅读进度和源设置保留，不会丢；两个版本
 不能同时装。
 
@@ -41,6 +41,7 @@ https://raw.githubusercontent.com/aaa0820/manga-reader-sources/main/index.json
 | 哔咔漫画 | `picacg.js` | `picacg` | 1.0.0 | 发现（最新更新/日榜/周榜/月榜/随机，无推荐分区）、主题分类、排行、搜索（排序）、详情、章节、阅读、账号密码登录（游客看不了）、API 分流与图床自动切换 |
 | 哔哩漫画 | `bilimanga.js` | `bilimanga` | 1.0.5 | 发现（周点击榜/最近更新/最新入库/收藏榜/新书榜，无推荐分区）、常用/主题/类型/地区/状态分类（带排序选项）、排行、搜索（触发站点验证码时中文提示）、详情（含隐藏章）、阅读（页序还原、AVIF 图）、域名与封面自动切换、图片代理设置、账号登录 |
 | H-Comic | `hcomic.js` | `hcomic` | 1.0.0 | 发现（最新更新/随机漫画/全彩，无推荐分区）、常用（最新更新/随机漫画）/热门标签分类、搜索（带标签过滤）、详情（标签按作者/团体/原作/角色分组）、阅读（全一话）、域名/图床自动切换、游客可读 |
+| 再漫画 | `zaimanhua.js` | `zaimanhua` | 1.0.0 | 发现（最近更新/周排行/总排行/热血，无推荐分区）、常用（最近更新）/排行榜（日/周/月/总）/题材分类（带排序/类别/状态/地区选项）、搜索、详情、章节、阅读、接口域名自动切换、图片请求头组合探测、账号登录 |
 
 源设置：
 
@@ -329,6 +330,21 @@ region=1 只作最后兜底；详情请求多域名错峰竞速（2.5 秒错峰�
   （只有最新更新/随机/标签/关键词），不做假排行。
   成人声明 `isAdult=true`。收藏/评论未实现。
 
+### 再漫画源设置
+
+- **接口域名**（下拉，默认 `v4api.zaimanhua.com`）：
+  `v3api.zaimanhua.com`、`manhua.zaimanhua.com` 同接口
+  备用，失败错峰竞速自动切换、成功域名记住，默认
+  可用不用手动切。
+- **账号/密码**：游客可读发现/分类/排行/搜索/详情/
+  正文（2026-12-21 实测）；付费章节才需要登录，
+  密码只发官方 HTTPS 登录接口（md5 后传输），
+  登录失效自动重登一次。每日签到开关与官方源设置
+  兼容（`signTask`，需登录）。图床只有
+  `images.zaimanhua.com` 签名图、无互通备选，正文
+  返回前大 Range 探测请求头组合、403 自动换组合。
+  收藏/评论未实现。
+
 ## 实现说明
 
 - 接口参考 Venera 官方源库 `venera-configs` 的 `copy_manga.js` v1.4.3
@@ -414,6 +430,8 @@ node tests/bilimanga-harness.mjs --mock # 哔哩漫画离线：发现无推荐�
 node tests/bilimanga-harness.mjs     # 哔哩漫画真实站点：发现→分类→排行→详情→隐藏章/首章图片+封面（搜索可能触发验证码）
 node tests/hcomic-harness.mjs --mock # H-Comic 离线：发现无推荐、分类/搜索、详情缓存、域名/图床切换、403换头、内嵌数据解析
 node tests/hcomic-harness.mjs        # H-Comic 真实站点：发现→分类→随机→搜索→详情→正文图片+封面
+node tests/zaimanhua-harness.mjs --mock # 再漫画离线：发现无推荐、分类/排行/搜索、详情章节反转、403换头、域名切换、登录
+node tests/zaimanhua-harness.mjs        # 再漫画真实接口：发现→分类→排行→搜索→详情→正文图片+封面
 node tests/worker-harness.mjs        # 哔哩图片代理 Worker 离线：有界分片拼整图、开放 Range、组合重试、白名单
 ```
 
@@ -722,6 +740,29 @@ H-Comic v1.0.0（2026-12-20）：
   封面 200 webp。站点无排序/排行，登录为 Auth0
   托管页只解锁追踪作者，游客可读、未实现登录。
 - 未测：真机安装与用户 VPN 出口下域名/图床可用性。
+
+再漫画 v1.0.0（2026-12-21）：
+
+- key 沿用 Venera 官方源库 `zaimanhua`（官方 v1.0.2，
+  handahao 合集同版；Mihon keiyoushi 有 zaimanhua
+  扩展），作品 id 数字 comic_id、章节 key
+  chapter_id、token 存 saveData `token`、签到设置
+  `signTask` 均与官方一致，换源保书架/进度/设置，
+  不能与官方版同装。协议参考官方源、代码重新实现。
+- API v4api 默认，v3api/manhua 同路径同接口备用
+  （2026-12-21 实测），三域名错峰竞速自动切换；
+  图床 images.zaimanhua.com 签名图无互通备选，
+  正文前 256KB 大 Range 探测请求头组合验吞吐、
+  403 自动换组合，封面共用胜出组合。
+- mock 15 项全部通过；真实接口全链路通过（本机
+  网络）：发现最近更新/周排行/总排行/热血各
+  12/10/10/12（无推荐）、热血分类 20 本
+  maxPage 37、周排行 10 本、搜索海贼王 16 本、
+  详情连载 20 章、正文 5 页首图 206 jpeg、
+  封面 206 jpeg。游客可读；登录未用真实账号测
+  （仅 mock md5 登录与错误提示）。
+- 未测：真机安装、用户 VPN 出口下接口/图床可用性、
+  真实账号登录与付费章节。
 
 ## 维护
 
