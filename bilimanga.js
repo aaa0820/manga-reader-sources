@@ -108,7 +108,7 @@ class BiliManga extends ComicSource {
 
     key = "bilimanga"
 
-    version = "1.0.4"
+    version = "1.0.5"
 
     minAppVersion = "1.6.0"
 
@@ -346,14 +346,17 @@ class BiliManga extends ComicSource {
         return !!prefix && this.trim(url).startsWith(prefix)
     }
 
-    // 经代理的图片请求带 Range: bytes=0-（v1.0.4）：
-    // 真机实测带 Range 的探测经 imgproxy 能过、阅读器
-    // 无 Range 整图下载被客户端->Worker 段拦截 403；
-    // 带 Range 后 Worker 回 206 整图，宿主 cache_image
-    // 对 206 视为成功。直连 URL 不加，避免图床 206
-    // 兼容问题。
+    // 经代理的图片请求带有界 Range（v1.0.5）：真机
+    // 实测客户端->imgproxy 段只放行有界 Range
+    // bytes=0-262143（源探测形态），无 Range 与开放
+    // Range bytes=0- 都 403，请求根本到不了 Worker，
+    // Worker 分片救不了。阅读器/封面改发与探测完全
+    // 一致的有界 Range，Worker 对 start=0 的有界
+    // Range 分片取齐整图回 200 全长。直连 URL 不加，
+    // 避免图床 206 兼容问题。
     proxiedHeaders(headers) {
-        return { ...headers, "Range": "bytes=0-" }
+        return { ...headers,
+            "Range": "bytes=0-" + (BiliManga.probeBytes - 1) }
     }
 
     // 胜出路径（proxy/direct）记住并绑定代理设置值：
