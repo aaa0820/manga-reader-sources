@@ -1,0 +1,51 @@
+{
+ "bookSourceComment": "演示小说测试源（Legado 书源格式，审核演示）：3部虚构短篇、每部3章，正文由 @js 规则本地生成，封面为 picsum 占位图。searchUrl/exploreUrl/bookUrl/chapterUrl 只指向 https://example.com/ 根路径占位页（宿主先抓页面再跑规则，规则不读页面内容）。无真实作品、无侵权内容。",
+ "bookSourceGroup": "测试演示",
+ "bookSourceName": "演示小说（测试）",
+ "bookSourceType": 0,
+ "bookSourceUrl": "https://example.com/?demo_novel_source=1",
+ "enabled": true,
+ "enabledExplore": true,
+ "exploreUrl": "测试精选::https://example.com/?demo_novel_explore=all\n奇幻::https://example.com/?demo_novel_explore=奇幻\n冒险::https://example.com/?demo_novel_explore=冒险\n治愈::https://example.com/?demo_novel_explore=治愈",
+ "header": "{\"User-Agent\":\"Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36\",\"Referer\":\"https://example.com/\"}",
+ "jsLib": "var DEMO_BOOKS = [{\"id\": \"moon-postman\", \"title\": \"月亮邮差（测试）\", \"author\": \"苏青禾（虚构）\", \"kind\": \"奇幻,治愈\", \"seed\": \"demo-novel-moon\", \"intro\": \"虚构测试短篇：小镇邮差每晚替月亮送信，收信人都是白天没说出口的心事。审核演示虚构作品，无真实出处。\", \"chapters\": [[\"第一章 屋顶上的信箱\", [\"阿澈是青石镇唯一的邮差，白天送报纸和包裹，夜里却有一份没人知道的工作：替月亮送信。\", \"每到月亮升过屋顶，邮局后院那只生锈的信箱就会轻轻响一声，里面躺着一封没有邮票的信，信封上只写着收信人的名字。\", \"第一封信写给巷口卖豆浆的王奶奶。她拆开信，看了很久，忽然笑着说，原来老头子在梦里还惦记着少放糖。\", \"阿澈站在月光里，忽然明白，有些话白天说不出口，夜里就会自己找到路。\"]], [\"第二章 迟到的道歉\", [\"第二封信的收信人是木匠老周，寄信人是他十年没回家的儿子。信里只有一句话：爸，椅子我学会修了。\", \"老周把信压在刨子底下，第二天一早，他把院门敞开，摆了两把椅子，一把给自己，一把空着。\", \"阿澈送完信往回走，月亮把他的影子拉得很长。他想，迟到的话只要肯出发，就不算太晚。\"]], [\"第三章 月亮的回信\", [\"第三个夜里，信箱里躺着一封写给阿澈的信。寄信人一栏画着一弯小小的月亮。\", \"信里说：谢谢你替我跑了这么多夜路。从今晚起，你也可以把心事放进信箱，我替你送到明天。\", \"阿澈把白天没敢说出口的那句我想家写在纸上，投进信箱。月亮亮了亮，像是点头。\", \"第二天清晨，青石镇的屋顶上落满了薄薄的月光，每一扇窗户都亮得比平时早一点。（虚构测试短篇完）\"]]]}, {\"id\": \"paper-boat\", \"title\": \"纸船远航记（测试）\", \"author\": \"陈一航（虚构）\", \"kind\": \"冒险,日常\", \"seed\": \"demo-novel-boat\", \"intro\": \"虚构测试短篇：一只纸船从小溪出发，载着三个愿望去看大海。审核演示虚构作品，无真实出处。\", \"chapters\": [[\"第一章 小溪出发\", [\"小满把作业本最后一页折成一只纸船，在船帆上写了三个愿望：看大海、交朋友、平安回家。\", \"纸船顺着门前的小溪出发，水花在船头跳来跳去，像一群送行的小鱼。\", \"它先遇见一只迷路的蜻蜓，蜻蜓落在桅杆上歇脚，顺便告诉它：大海在太阳落下的方向。\"]], [\"第二章 河面上的风\", [\"小溪汇进大河，风浪一下子大了。纸船被浪头托起又放下，船帆上的字被水打湿，却一个也没有糊掉。\", \"一条老鲤鱼游到船边，说：愿望写得越清楚，船就越稳。纸船把三个愿望在心里念了一遍，果然不再打转。\", \"夜里，河面倒映着星星，纸船以为自己航行在天上，悄悄把第二个愿望划掉一半：朋友已经交到了。\"]], [\"第三章 看见大海\", [\"第七天清晨，河水忽然变得辽阔，纸船听见了从未听过的声音，那是大海在呼吸。\", \"它在浪花里转了个圈，把第一个愿望送给海风，然后调转船头，顺着退潮的水往回漂。\", \"小满在小溪边捡到湿漉漉的纸船，船帆上多了一行小字：大海很好，家也很好。（虚构测试短篇完）\"]]]}, {\"id\": \"talking-clock\", \"title\": \"会说话的旧钟（测试）\", \"author\": \"顾长安（虚构）\", \"kind\": \"奇幻,日常\", \"seed\": \"demo-novel-clock\", \"intro\": \"虚构测试短篇：修理铺里一座旧座钟会说话，它只提醒人们别错过重要的时刻。审核演示虚构作品，无真实出处。\", \"chapters\": [[\"第一章 半夜的报时\", [\"时光修理铺的角落里立着一座旧座钟，钟摆每摆一下，就会小声嘀咕一句：慢一点，慢一点。\", \"学徒小林第一次听见时吓了一跳，师傅却说：它不报时，它报的是人心里的时辰。\", \"那天夜里，旧钟忽然敲了十三下。师傅披衣起身，说：走，有人正在错过重要的时刻。\"]], [\"第二章 十三点的客人\", [\"客人是车站的调度员老赵，他和女儿约好在站台见面，却因为加班错过了最后一班车。\", \"旧钟的指针慢慢倒转，站台的灯一盏盏重新亮起。老赵跑进站台时，女儿正提着行李站在月光里。\", \"小林问师傅：时间真的能倒转吗？师傅说：不能，但提醒可以提前。\"]], [\"第三章 钟摆的花园\", [\"春天，修理铺后院开满了花。旧钟的嘀咕变成了：看花，看花。来修表的人都忍不住在院里坐一会儿。\", \"小林把这句话刻在钟座上。从那以后，青石镇的人走路都慢了一点，笑容却多了一点。\", \"旧钟依然每天摆动，提醒每一个路过的人：重要的时刻，往往就藏在慢下来的那一分钟里。（虚构测试短篇完）\"]]]}];\nfunction demoParam(name) { try { return new URL(baseUrl).searchParams.get(name) || ''; } catch (e) { var m = new RegExp('[?&]' + name + '=([^&]*)').exec(baseUrl || ''); return m ? decodeURIComponent(m[1]) : ''; } }\nfunction demoBook() { var id = demoParam('demo_novel_book'); for (var i = 0; i < DEMO_BOOKS.length; i++) { if (DEMO_BOOKS[i].id === id) return DEMO_BOOKS[i]; } return DEMO_BOOKS[0]; }\nfunction demoItem(b) { return { name: b.title, author: b.author, bookUrl: 'https://example.com/?demo_novel_book=' + b.id, coverUrl: 'https://picsum.photos/seed/' + b.seed + '/600/800', kind: b.kind, intro: b.intro, lastChapter: b.chapters[b.chapters.length - 1][0] }; }\nfunction demoExplore() { var kind = demoParam('demo_novel_explore'); return DEMO_BOOKS.filter(function (b) { return !kind || kind === 'all' || b.kind.indexOf(kind) >= 0; }).map(demoItem); }\nfunction demoSearch() { var kw = String(key || '').trim(); if (['测试','演示','全部','虚构'].indexOf(kw) >= 0) return DEMO_BOOKS.map(demoItem); return DEMO_BOOKS.filter(function (b) { return b.title.indexOf(kw) >= 0 || b.author.indexOf(kw) >= 0 || b.kind.indexOf(kw) >= 0 || b.intro.indexOf(kw) >= 0; }).map(demoItem); }\nfunction demoChapters() { var b = demoBook(); return b.chapters.map(function (ch, i) { return { chapterName: ch[0], chapterUrl: 'https://example.com/?demo_novel_book=' + b.id + '&demo_novel_chapter=' + (i + 1) }; }); }\nfunction demoChapter() { var b = demoBook(); var n = parseInt(demoParam('demo_novel_chapter'), 10) || 1; if (n < 1) n = 1; if (n > b.chapters.length) n = b.chapters.length; return b.chapters[n - 1]; }\n",
+ "ruleBookInfo": {
+  "author": "@js:return demoBook().author;",
+  "coverUrl": "@js:return demoItem(demoBook()).coverUrl;",
+  "intro": "@js:return demoBook().intro;",
+  "kind": "@js:return demoBook().kind;",
+  "lastChapter": "@js:return demoItem(demoBook()).lastChapter;",
+  "name": "@js:return demoBook().title;",
+  "tocUrl": "@js:return baseUrl;"
+ },
+ "ruleContent": {
+  "content": "@js:return demoChapter()[1].join('\\n\\n');",
+  "title": "@js:return demoChapter()[0];"
+ },
+ "ruleExplore": {
+  "author": "author",
+  "bookList": "@js:return demoExplore();",
+  "bookUrl": "bookUrl",
+  "coverUrl": "coverUrl",
+  "intro": "intro",
+  "kind": "kind",
+  "lastChapter": "lastChapter",
+  "name": "name"
+ },
+ "ruleSearch": {
+  "author": "author",
+  "bookList": "@js:return demoSearch();",
+  "bookUrl": "bookUrl",
+  "coverUrl": "coverUrl",
+  "intro": "intro",
+  "kind": "kind",
+  "lastChapter": "lastChapter",
+  "name": "name"
+ },
+ "ruleToc": {
+  "chapterList": "@js:return demoChapters();",
+  "chapterName": "chapterName",
+  "chapterUrl": "chapterUrl"
+ },
+ "searchUrl": "https://example.com/?demo_novel_search=1"
+}

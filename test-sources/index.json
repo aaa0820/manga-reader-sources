@@ -1,0 +1,32 @@
+[
+ {
+  "name": "演示漫画（测试）",
+  "fileName": "demo-comic.js",
+  "key": "demo_comic",
+  "version": "1.0.0",
+  "description": "审核测试源（全虚构）：8部虚构漫画，每部3话每话6页，picsum占位图，发现/分类/排行/搜索/详情/阅读全通"
+ },
+ {
+  "name": "演示小说（测试）",
+  "fileName": "demo-novel.json",
+  "key": "legado:https://example.com/?demo_novel_source=1",
+  "version": "1.0.0",
+  "type": "novel",
+  "description": "审核测试源（全虚构，Legado书源）：3部虚构短篇每部3章，@js规则本地生成正文，example.com占位页，需联网抓占位页"
+ },
+ {
+  "name": "离线演示漫画（测试）",
+  "fileName": "demo-offline.js",
+  "key": "demo_offline",
+  "version": "1.0.0",
+  "description": "审核测试源（全虚构）：8部虚构漫画，SVG占位图全内置，断网全流程可用"
+ },
+ {
+  "name": "离线演示小说（测试）",
+  "fileName": "demo-offline-novel.js",
+  "key": "demo_offline_novel",
+  "version": "1.0.0",
+  "type": "novel",
+  "description": "审核测试源（全虚构，JS小说源）：3部虚构短篇每部3章，正文与封面全内置，断网全流程可用"
+ }
+]
