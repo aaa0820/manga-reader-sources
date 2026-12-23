@@ -112,6 +112,7 @@ const manga = (i) => ({
       id: "391b0423-d847-456f-aff0-8b0cfc03066b",
       attributes: { name: { en: "Action" }, group: "genre" },
     }],
+    availableTranslatedLanguages: i === 30 ? ["en"] : ["zh", "en"],
     createdAt: "2024-01-01T00:00:00+00:00",
     updatedAt: "2026-12-20T00:00:00+00:00",
   },
@@ -162,6 +163,12 @@ function installMock() {
       return { body: JSON.stringify({ result: "ok", data: manga(1) }) };
     }
     if (/^\/manga\/[0-9a-f-]{36}\/feed$/.test(u.pathname)) {
+      if (u.pathname.includes(manga(2).id)) {
+        const hasLang = u.search.includes("translatedLanguage");
+        return { body: JSON.stringify(hasLang
+          ? { result: "ok", total: 0, data: [] }
+          : { result: "ok", total: 1, data: [chapter(9, "en", 1)] }) };
+      }
       const offset = Number(u.searchParams.get("offset") || 0);
       if (offset > 0) {
         return { body: JSON.stringify({ result: "ok", total: 4, data: [] }) };
@@ -230,23 +237,29 @@ async function runMock() {
   const cat = await src.categoryComics.load(
     "动作", "391b0423-d847-456f-aff0-8b0cfc03066b",
     ["popular", "ongoing"], 2);
-  check("分类标签+分页", cat.comics.length === 30 && cat.maxPage === 3);
+  check("分类标签+分页", cat.comics.length === 29 && cat.maxPage === 3);
   check("分类请求带标签/状态/offset", requestLog.some((u) =>
     u.includes("includedTags[]=391b0423")
     && u.includes("status[]=ongoing")
     && u.includes("offset=30")));
 
   const rank = await src.categoryComics.ranking.load("rating", 1);
-  check("排行评分", rank.comics.length === 30
+  check("排行评分", rank.comics.length === 29
     && requestLog.some((u) => u.includes("order[rating]=desc")));
 
   const search = await src.search.load("作品", ["popular", ""], 1);
-  check("搜索标题", search.comics.length === 30
+  check("搜索标题", search.comics.length === 29
     && requestLog.some((u) =>
       u.includes("title=" + encodeURIComponent("作品"))));
   const tagSearch = await src.search.load("tag:动作", [], 1);
-  check("搜索 tag: 语法", tagSearch.comics.length === 30);
+  check("搜索 tag: 语法", tagSearch.comics.length === 29);
 
+  check("列表剔除无中文章节作品",
+    !search.comics.some((c) => c.id === manga(30).id));
+  const fb = await src.comic.loadInfo(manga(2).id);
+  check("无简繁章节退回全部语言",
+    fb.chapters.get("英文")?.size === 1
+    && fb.tags["章节语言"]?.[0].includes("全部语言"));
   const info = await src.comic.loadInfo(manga(1).id);
   check("详情标题/作者/标签中文", info.title === "作品1"
     && info.subtitle === "作者甲"
