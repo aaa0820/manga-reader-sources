@@ -1,0 +1,60 @@
+[
+  {
+    "bookSourceComment": "重要:站点有Cloudflare验证.必须点书源的[登录]按钮,在内置浏览器里通过验证(勾选Im not a robot)并登录账号,cookie才会保存,之后详情/目录/正文才能读到.否则只会拿到Enable JavaScript and cookies to continue质询页.",
+    "bookSourceGroup": "📖 轻说",
+    "bookSourceName": "轻小说文库-修复版",
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://www.wenku8.net",
+    "concurrentRate": "",
+    "customButton": false,
+    "customOrder": 10,
+    "enabled": true,
+    "enabledCookieJar": true,
+    "enabledExplore": true,
+    "eventListener": false,
+    "exploreUrl": "@js:\nres=[]\ncontent=java.ajax(\"https://www.wenku8.net/modules/article/articlelist.php?class=\")\nif (!content || content.indexOf(\"分类阅读\")<0 || content.length<500) { JSON.stringify([]); }\nres.push({title:'分类阅读',url:'',style:{layout_flexGrow:1,layout_flexBasisPercent:1}})\ncontent.match(/分类阅读[\\s\\S]+Tags云集/gi)[0].match(/<a.+<\\/a>/gi).forEach(function(a){\n    res.push({title:a.match(/>.+(?=<)/gi)[0].replace('>',''),url:a.match(/\\\".+(?=\\\")/gi)[0].replace('\"','')+\"&page={{page}}\",style:{layout_flexGrow:1,layout_flexBasisPercent:0.25}})\n})\nres.push({title:'日常系属性Tags',url:'',style:{layout_flexGrow:1,layout_flexBasisPercent:1}})\ncontent.match(/日常系属性Tags[\\s\\S]+幻想系属性Tags/gi)[0].match(/<a.+<\\/a>/gi).forEach(function(a){\n    res.push({title:a.match(/>.+(?=<)/gi)[0].replace('>',''),url:'https://www.wenku8.net/modules/article/'+a.match(/=.+(?=>.+<)/gi)[0].replace(/^=/i,'')+\"&page={{page}},{'charset': 'gbk'}\",style:{layout_flexGrow:1,layout_flexBasisPercent:0.25}})\n})\nres.push({title:'幻想系属性Tags',url:'',style:{layout_flexGrow:1,layout_flexBasisPercent:1}})\ncontent.match(/幻想系属性Tags[\\s\\S]+黑深残属性Tags/gi)[0].match(/<a.+<\\/a>/gi).forEach(function(a){\n    res.push({title:a.match(/>.+(?=<)/gi)[0].replace('>',''),url:'https://www.wenku8.net/modules/article/'+a.match(/=.+(?=>.+<)/gi)[0].replace(/^=/i,'')+\"&page={{page}},{'charset': 'gbk'}\",style:{layout_flexGrow:1,layout_flexBasisPercent:0.25}})\n})\nres.push({title:'黑深残属性Tags',url:'',style:{layout_flexGrow:1,layout_flexBasisPercent:1}})\ncontent.match(/黑深残属性Tags[\\s\\S]+人物属性类Tags/gi)[0].match(/<a.+<\\/a>/gi).forEach(function(a){\n    res.push({title:a.match(/>.+(?=<)/gi)[0].replace('>',''),url:'https://www.wenku8.net/modules/article/'+a.match(/=.+(?=>.+<)/gi)[0].replace(/^=/i,'')+\"&page={{page}},{'charset': 'gbk'}\",style:{layout_flexGrow:1,layout_flexBasisPercent:0.25}})\n})\nres.push({title:'人物属性类Tags',url:'',style:{layout_flexGrow:1,layout_flexBasisPercent:1}})\ncontent.match(/人物属性类Tags[\\s\\S]+特殊属性类Tags/gi)[0].match(/<a.+<\\/a>/gi).forEach(function(a){\n    res.push({title:a.match(/>.+(?=<)/gi)[0].replace('>',''),url:'https://www.wenku8.net/modules/article/'+a.match(/=.+(?=>.+<)/gi)[0].replace(/^=/i,'')+\"&page={{page}},{'charset': 'gbk'}\",style:{layout_flexGrow:1,layout_flexBasisPercent:0.25}})\n})\nres.push({title:'特殊属性类Tags',url:'',style:{layout_flexGrow:1,layout_flexBasisPercent:1}})\ncontent.match(/特殊属性类Tags[\\s\\S]+排 行 榜/gi)[0].match(/<a.+<\\/a>/gi).forEach(function(a){\n    res.push({title:a.match(/>.+(?=<)/gi)[0].replace('>',''),url:'https://www.wenku8.net/modules/article/'+a.match(/=.+(?=>.+<)/gi)[0].replace(/^=/i,'')+\"&page={{page}},{'charset': 'gbk'}\",style:{layout_flexGrow:1,layout_flexBasisPercent:0.25}})\n})\nres.push({title:'排行榜',url:'',style:{layout_flexGrow:1,layout_flexBasisPercent:1}})\ncontent.match(/排 行 榜[\\s\\S]+小说搜索/gi)[0].match(/<a[^&\\n]+<\\/a>/gi).forEach(function(a){\n    res.push({title:a.match(/>.+?(?=<)/i)[0].replace('>',''),url:a.match(/\\\".+(?=\\\")/gi)[0].replace('\"','')+\"&page={{page}}\",style:{layout_flexGrow:1,layout_flexBasisPercent:0.25}})\n})\nJSON.stringify(res)",
+    "header": "{\"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36\", \"Accept\": \"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\", \"Accept-Language\": \"zh-CN,zh;q=0.9,en;q=0.8\", \"Sec-Fetch-Dest\": \"document\", \"Sec-Fetch-Mode\": \"navigate\", \"Sec-Fetch-Site\": \"none\", \"Upgrade-Insecure-Requests\": \"1\"}",
+    "lastUpdateTime": 1789485161678,
+    "loginCheckJs": "",
+    "loginUrl": "https://www.wenku8.net/",
+    "respondTime": 180000,
+    "ruleBookInfo": {
+      "author": "id.content@tag.tbody.0@tag.tr.-1@tag.td.1@text##小说作者：",
+      "coverUrl": "id.content@.0@.3@.0@.0@tag.img@src",
+      "intro": "//span[6]",
+      "kind": "id.content@.0@.3@.0@.0@.1@tag.span.0@text##作品Tags：",
+      "lastChapter": "//td[2]/span[4]/a/text()",
+      "name": "id.content@tag.td.0@tag.td.0@tag.b@text",
+      "tocUrl": "text.小说目录@href",
+      "wordCount": "id.content@tag.tbody.0@tag.tr.-1@tag.td.4@text##全文长度："
+    },
+    "ruleContent": {
+      "content": "id.content@html##本文来自.*|最新.*一网打尽！\n@js:\nencode = function(str) {\n\t\t\treturn '&appver=1.13&request=' + java.base64Encode(str) + '&timetoken=' + (new Date().getTime());\n\t\t};\nif (result.match(\"不再提供该小说\")) {\n\t   response=java.post(\n\t   \t    \"http://app.wenku8.com/android.php\",\n\t   \t    encode('action=book&do=text&aid=' + baseUrl.match(/\\/(\\d+)(?=\\/|\\.htm)/gi)[1].replace('/','') + '&cid=' + baseUrl.match(/\\/(\\d+)(?=\\/|\\.htm)/gi)[2].replace('/','') + '&t=0'),\n\t   \t    {\n\t\t\t\t\t       'Content-Type': 'application/x-www-form-urlencoded',\n\t\t\t\t\t       'User-Agent': 'Dalvik/2.1.0 (Linux; U; Android 7.1.2; unknown Build/NZH54D)'\n        })\n    response.body().replace('<!--image-->http','<img src=\"http').replace('jpg<!--image-->','jpg\">')\n} else {\n\t   result\n}"
+    },
+    "ruleExplore": {
+      "author": "//div[2]/p[1]/text()##/分类.*",
+      "bookList": "//div[@id='content']//td/div",
+      "bookUrl": "//div[2]/b/a/@href",
+      "coverUrl": "img@src",
+      "intro": "//p[4]##.+简介:",
+      "kind": "//p[3]/span/text()&&//p[2]/text()##更新:|字数:\n@js:\nres=[]\nresult.forEach(function(item){\n    item.split(new RegExp(\"[ \\/]\",\"gi\")).forEach(function(i){res.push(i)})\n})\nres",
+      "name": "//div[2]/b/a/@title"
+    },
+    "ruleSearch": {
+      "author": "tag.author@tag.name@text",
+      "bookList": "tag.entry",
+      "bookUrl": "tag.id@text##urn:wenku8articleid:(\\d+)##https://www.wenku8.net/book/$1.htm",
+      "coverUrl": "tag.link.0@href",
+      "intro": "tag.summary@text",
+      "name": "tag.title@text"
+    },
+    "ruleToc": {
+      "chapterList": "class.ccss@tag.td",
+      "chapterName": "text",
+      "chapterUrl": "tag.a@href",
+      "isVolume": "<js>java.getString(\"tag.a@text\")==\"\"?true:false</js>"
+    },
+    "searchUrl": "https://opds.wol.moe/zh_CN/search.opds?q={{key}},{\"charset\":\"utf-8\"}",
+    "weight": 0
+  }
+]
