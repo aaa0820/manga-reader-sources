@@ -14,10 +14,13 @@
  *
  * 协议要点：
  * - 官方 API api.mangadex.org，无需登录游客可读。
- *   本机数据中心出口实测被 MangaDex edge 验证拦
- *   （302 跳 /edge/challenge，含图片域名），手机
- *   出口一般可直连；被拦时源会中文报错提示换节点
- *   或用源菜单「网页登录」过验证，不静默空白。
+ *   关键：MangaDex edge 把浏览器样式 UA 当机器人
+ *   拦（2026-12-23 实测：桌面 Chrome UA 请求 API
+ *   返回验证页 HTML、uploads 图片返回验证页、
+ *   at-home 节点直接 404；应用 UA 全部正常）。
+ *   故 API/图片/网页登录统一用应用 UA，不用
+ *   浏览器 UA；仍被拦时中文报错提示换节点或
+ *   网页登录过验证，不静默空白。
  * - 作品/章节 id 均为 UUID，与官方源一致。
  * - 章节默认只看简体中文（zh）+ 繁体中文
  *   （zh-hk），源设置可改语言（简中/繁中/中英/
@@ -32,11 +35,12 @@
  *   图片节点，节点地址约 15 分钟过期，重新打开
  *   章节刷新；dataSaver 开关沿用官方
  *   image_quality 设置（Original/Compressed）。
- * - 图片节点/封面域名返回前用首图 256KB 大
- *   Range 同时竞速（at-home 节点 vs
- *   uploads.mangadex.org 兜底、封面 uploads vs
- *   mangadex.org），验吞吐，403 自动换请求头
- *   组合，胜出记住改写；单图失败经 onLoadFailed
+ * - 正文图优先 at-home 节点：首图 256KB 大
+ *   Range 先验节点（验吞吐），节点不可用才
+ *   退 uploads.mangadex.org 兜底，不竞速改写
+ *   （竞速会把整话改到 uploads，uploads 被
+ *   验证拦时全话裂图）；封面 uploads 优先、
+ *   mangadex.org 兜底。单图失败经 onLoadFailed
  *   在原图/压缩图与兜底域名间互切。
  *
  * 与官方源的主要差异：
@@ -58,12 +62,13 @@ class MangaDex extends ComicSource {
 
     key = "manga_dex"
 
-    version = "1.0.3"
+    version = "1.0.4"
 
     // 网页登录入口：出口被人机验证拦时在 WebView 过验证回填 cookie
     loginUrl = "https://mangadex.org"
-    // WebView UA 须与请求 UA（desktopUA）逐字一致，cf_clearance 绑 UA
-    loginUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    // WebView UA 须与请求 UA（appUA）逐字一致，cf_clearance 绑 UA；
+    // 浏览器 UA 反而触发 MangaDex edge 验证（见文件头实测）
+    loginUserAgent = "MangaReader/1.0.0 (open-source manga reader; +https://github.com/aaa0820/yomari)"
 
     minAppVersion = "1.6.0"
 
@@ -79,12 +84,10 @@ class MangaDex extends ComicSource {
     static apiBase = "https://api.mangadex.org"
     static uploadsBase = "https://uploads.mangadex.org"
     static siteBase = "https://mangadex.org"
-    static desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        + "AppleWebKit/537.36 (KHTML, like Gecko) "
-        + "Chrome/131.0.0.0 Safari/537.36"
-    static mobileUA = "Mozilla/5.0 (Linux; Android 14; Pixel 7) "
-        + "AppleWebKit/537.36 (KHTML, like Gecko) "
-        + "Chrome/131.0.0.0 Mobile Safari/537.36"
+    // 应用 UA：与宿主图片通道 withImageUa 同款；
+    // 浏览器 UA 会被 MangaDex edge 验证拦（文件头）
+    static appUA = "MangaReader/1.0.0 (open-source manga reader; "
+        + "+https://github.com/aaa0820/yomari)"
     static probeBytes = 262144
     static probeMaxFullMs = 18000
     static pageSize = 30
@@ -209,7 +212,7 @@ class MangaDex extends ComicSource {
 
     apiHeaders() {
         return {
-            "User-Agent": MangaDex.desktopUA,
+            "User-Agent": MangaDex.appUA,
             "Accept": "application/json",
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
             "Referer": MangaDex.siteBase + "/",
@@ -421,7 +424,7 @@ class MangaDex extends ComicSource {
         const maxPage = total
             ? Math.ceil(total / MangaDex.pageSize)
             : (comics.length < MangaDex.pageSize ? p : p + 1)
-        // 封面域名首图竞速（会话内只测一次，不阻塞
+        // 封面域名首图顺序探测（会话内只测一次，不阻塞
         // 失败：列表照常返回，onImageLoad 再兜底）
         if (comics.length && comics[0].cover) {
             await this.pickImageHost(
@@ -647,22 +650,21 @@ class MangaDex extends ComicSource {
     imageCombos() {
         return [
             {
-                "User-Agent": MangaDex.desktopUA,
+                "User-Agent": MangaDex.appUA,
                 "Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
                 "Accept-Language": "zh-CN,zh;q=0.9",
                 "Referer": MangaDex.siteBase + "/",
                 "Origin": MangaDex.siteBase,
             },
             {
-                "User-Agent": MangaDex.mobileUA,
-                "Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
+                "User-Agent": MangaDex.appUA,
+                "Accept": "*/*",
                 "Accept-Language": "zh-CN,zh;q=0.9",
                 "Referer": MangaDex.siteBase + "/",
             },
             {
-                "User-Agent": MangaDex.desktopUA,
+                "User-Agent": MangaDex.appUA,
                 "Accept": "*/*",
-                "Accept-Language": "en-US,en;q=0.9",
             },
         ]
     }
@@ -768,54 +770,50 @@ class MangaDex extends ComicSource {
         }
     }
 
-    // 候选域名同时竞速谁先下完校验量谁胜；整组
-    // 失败换下一套请求头组合再竞速，胜出记住。
-    // kind: cover（uploads vs mangadex.org）/
-    // image（at-home 节点 vs uploads 兜底）
+    // 候选域名按优先级顺序探测，不竞速：
+    // image 先 at-home 节点（sampleUrl 本身），
+    // 节点不可用才退 uploads 兜底——竞速会因
+    // uploads 探测更快把整话改写到 uploads，
+    // uploads 被验证拦时全话裂图（真机实测）。
+    // cover 先 uploads，mangadex.org 兜底。
+    // 旧版记住的 image 域名（可能是 uploads）
+    // 不再复用，at-home 节点每话重新分配。
     async pickImageHost(sampleUrl, kind) {
         const m = /^(https:\/\/[^/]+)(\/.*)$/.exec(
             String(sampleUrl || ""))
         if (!m) return ""
-        const remembered = this.rememberedHost(kind)
-        const atField = kind === "cover"
-            ? "_coverHostAt" : "_imageHostAt"
-        if (remembered && this[atField]
-            && Date.now() - this[atField] < 10 * 60 * 1000) {
-            return remembered
-        }
         const path = m[2]
-        const candidates = [...new Set([
-            remembered, m[1],
-            kind === "cover"
-                ? MangaDex.siteBase : MangaDex.uploadsBase,
-            MangaDex.uploadsBase,
-        ].filter(Boolean))]
+        // 封面域名会话内记住 10 分钟免重复探测；
+        // 正文 at-home 节点每话不同，不走这条
+        if (kind === "cover") {
+            const remembered = this.rememberedHost(kind)
+            if (remembered && this._coverHostAt
+                && Date.now() - this._coverHostAt < 10 * 60 * 1000) {
+                return remembered
+            }
+        }
+        const candidates = [...new Set(kind === "cover"
+            ? [MangaDex.uploadsBase, MangaDex.siteBase]
+            : [m[1], MangaDex.uploadsBase])]
         const combos = this.imageCombos()
         const errors = []
-        for (const comboIndex of this.comboOrder()) {
-            const deadline = Date.now() + 10000
-            const pending = new Map()
-            for (const host of candidates) {
-                const remain = deadline - Date.now()
-                const p = this._probeImage(
-                    host + path, combos[comboIndex],
-                    Math.max(1000, Math.min(8000, remain)))
-                    .then(() => ({ ok: true }),
-                        (e) => ({ ok: false, error: String(e) }))
-                pending.set(host, p)
-            }
-            while (pending.size) {
-                const racers = [...pending.entries()].map(
-                    ([host, p]) => p.then((r) => ({ host, ...r })))
-                const r = await Promise.race(racers)
-                pending.delete(r.host)
-                if (r.ok) {
-                    this.rememberHost(kind, r.host)
+        for (const host of candidates) {
+            for (const comboIndex of this.comboOrder()) {
+                try {
+                    await this._probeImage(
+                        host + path, combos[comboIndex], 8000)
+                    if (kind === "cover") {
+                        this.rememberHost(kind, host)
+                    }
                     this.rememberCombo(comboIndex)
-                    return r.host
+                    return host
+                } catch (e) {
+                    const msg = String(e)
+                    errors.push(
+                        `${host} 组合${comboIndex + 1} ${msg}`)
+                    // 超时/太慢换请求头没用，直接换域名
+                    if (/超时|太慢/.test(msg)) break
                 }
-                errors.push(
-                    `${r.host} 组合${comboIndex + 1} ${r.error}`)
             }
         }
         throw "MangaDex 图片加载失败：已自动尝试 "
@@ -996,7 +994,7 @@ class MangaDex extends ComicSource {
             const prefix = useSaver ? "data-saver" : "data"
             let images = files.map(
                 (f) => `${baseUrl}/${prefix}/${hash}/${f}`)
-            // 首图竞速选图片域名（节点 vs uploads 兜底）
+            // 首图顺序探测选域名（at-home 节点优先，uploads 兜底）
             const host = await this.pickImageHost(
                 images[0], "image")
             if (host && host !== baseUrl) {
@@ -1013,6 +1011,15 @@ class MangaDex extends ComicSource {
                         `${host || baseUrl}/${altPrefix}/${hash}/${altFiles[i]}`
                 }
             })
+            // 已退到 uploads 时，原 at-home 节点留作
+            // 单图失败兜底（节点可能只是首图探测抖动）
+            this.imageNodeFallbacks = this.imageNodeFallbacks || {}
+            if (host && host !== baseUrl) {
+                files.forEach((f, i) => {
+                    this.imageNodeFallbacks[images[i]] =
+                        `${baseUrl}/${prefix}/${hash}/${f}`
+                })
+            }
             return { images: images }
         },
 
@@ -1021,7 +1028,11 @@ class MangaDex extends ComicSource {
             const headers = combos[this.rememberedCombo]
             const isCover = /\/covers\//.test(url)
             const kind = isCover ? "cover" : "image"
-            const remembered = this.rememberedHost(kind)
+            // 封面可改写到记住的胜出域名；正文图不改写
+            // （旧版记住的可能是 uploads，会把 at-home
+            // 节点图整话改到 uploads 后被验证拦）
+            const remembered = isCover
+                ? this.rememberedHost(kind) : ""
             let target = url
             if (remembered) {
                 target = url.replace(/^https:\/\/[^/]+/, remembered)
@@ -1032,6 +1043,9 @@ class MangaDex extends ComicSource {
                 const alt = this.imageFallbacks
                     && this.imageFallbacks[t]
                 if (alt) fallbacks.push(alt)
+                const nodeAlt = this.imageNodeFallbacks
+                    && this.imageNodeFallbacks[t]
+                if (nodeAlt) fallbacks.push(nodeAlt)
                 // 兜底域名：uploads 与原域名互切
                 const hostMatch = /^(https:\/\/[^/]+)(\/.*)$/.exec(t)
                 if (hostMatch
