@@ -141,14 +141,6 @@
     "description": "幻梦轻小说9.0：发现/搜索/详情/目录/正文全通（实测）"
   },
   {
-    "name": "哔哩轻小说",
-    "fileName": "bilinovel.json",
-    "key": "legado:https://www.bilinovel.net",
-    "version": "1.0.0",
-    "type": "novel",
-    "description": "哔哩轻小说：发现页浏览为主，搜索有图片验证码；被Cloudflare拦时用源菜单网页登录过验证"
-  },
-  {
     "name": "轻小说文库",
     "fileName": "wenku8.json",
     "key": "legado:https://www.wenku8.net",
