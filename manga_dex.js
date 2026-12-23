@@ -58,7 +58,7 @@ class MangaDex extends ComicSource {
 
     key = "manga_dex"
 
-    version = "1.0.2"
+    version = "1.0.3"
 
     // 网页登录入口：出口被人机验证拦时在 WebView 过验证回填 cookie
     loginUrl = "https://mangadex.org"
@@ -376,6 +376,8 @@ class MangaDex extends ComicSource {
             updateTime: attrs.updatedAt || "",
             createTime: attrs.createdAt || "",
             contentRating: attrs.contentRating || "",
+            availableLanguages:
+                attrs.availableTranslatedLanguages || [],
         }
     }
 
@@ -404,9 +406,17 @@ class MangaDex extends ComicSource {
         if (status) params.push(`status[]=${status}`)
         const data = await this.apiGet(
             `/manga?${params.join("&")}`)
+        const wantLangs = this.languages()
         const comics = (data.data || [])
             .map((m) => this.parseComic(m))
             .filter((c) => c.id)
+            // 服务端已按 availableTranslatedLanguage 过滤，
+            // 再按作品自报语言兜底剔除，避免进详情才发现
+            // 没有对应语言章节（字段缺失时不剔）
+            .filter((c) => !wantLangs.length
+                || !c.availableLanguages.length
+                || c.availableLanguages.some(
+                    (l) => wantLangs.includes(l)))
         const total = Number(data.total) || 0
         const maxPage = total
             ? Math.ceil(total / MangaDex.pageSize)
@@ -825,8 +835,8 @@ class MangaDex extends ComicSource {
         }[status] || status || ""
     }
 
-    async loadChapters(id) {
-        const langs = this.languages()
+    async loadChapters(id, langsOverride) {
+        const langs = langsOverride || this.languages()
         const groups = new Map()
         let offset = 0
         let total = Infinity
@@ -911,7 +921,20 @@ class MangaDex extends ComicSource {
                     follows: st.follows || 0,
                 }
             } catch (e) { /* 统计失败不阻塞详情 */ }
-            const chapters = chapterResult.groups
+            let chapters = chapterResult.groups
+            let fellBack = false
+            if (![...chapters.values()]
+                .some((g) => g.size > 0)
+                && this.languages().length) {
+                // 列表自报有该语言但章节已下架/不可用时，
+                // 退回全部语言展示，不直接报错
+                const all = await this.loadChapters(comicId, [])
+                if ([...all.groups.values()]
+                    .some((g) => g.size > 0)) {
+                    chapters = all.groups
+                    fellBack = true
+                }
+            }
             if (![...chapters.values()]
                 .some((g) => g.size > 0)) {
                 const langText = this.languages().length
@@ -927,6 +950,8 @@ class MangaDex extends ComicSource {
                     + "。可在源设置改章节语言后重试"
             }
             const tags = {
+                ...(fellBack ? { "章节语言": [
+                    "无简繁章节，已显示全部语言"] } : {}),
                 "标签": comic.tags,
                 "状态": [this.statusLabel(comic.status)]
                     .filter(Boolean),
