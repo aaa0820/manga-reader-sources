@@ -63,22 +63,6 @@
     "description": "H-Comic（漫读自维护版）：最新更新/随机漫画/全彩（无推荐分区）、常用/热门标签分类、搜索（带标签过滤）、详情、阅读（全一话），域名/图床自动切换，游客可读"
   },
   {
-    "name": "新笔趣阁（小说）",
-    "fileName": "xbiquge.json",
-    "key": "legado:https://www.xbiquge123.com",
-    "version": "1.0.1",
-    "description": "新笔趣阁小说源（Legado 书源格式）：热门/分类、搜索、详情、目录、正文在线阅读",
-    "type": "novel"
-  },
-  {
-    "name": "全本小说（小说）",
-    "fileName": "quanben.json",
-    "key": "legado:https://www.quanben.io",
-    "version": "1.0.0",
-    "description": "全本小说网小说源（Legado 书源格式）：分类、搜索、详情、完整目录、正文在线阅读，不走 Cloudflare 较稳",
-    "type": "novel"
-  },
-  {
     "name": "再漫画",
     "fileName": "zaimanhua.js",
     "key": "zaimanhua",
