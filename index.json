@@ -171,5 +171,12 @@
     "version": "1.0.0",
     "type": "novel",
     "description": "轻小说文库：全站Cloudflare验证，需源菜单网页登录过验证+登录后阅读"
+  },
+  {
+    "name": "MangaDex",
+    "fileName": "manga_dex.js",
+    "key": "manga_dex",
+    "version": "1.0.0",
+    "description": "MangaDex（漫读自维护版）：发现（最近更新/热门/评分，无推荐分区）、标签分类（带排序/状态选项）、排行三榜、搜索、详情、章节（默认简中+繁中，设置可改语言）、阅读（at-home节点竞速、dataSaver开关）、成人内容默认过滤（设置可开）、图片域名竞速、游客可读"
   }
 ]

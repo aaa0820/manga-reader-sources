@@ -20,11 +20,11 @@ https://raw.githubusercontent.com/aaa0820/manga-reader-sources/main/index.json
 ## 如何添加（漫读 App 内）
 
 1. 打开漫读 → 源管理 → 添加源库，粘贴上面的 `index.json` 地址。
-2. 在源库列表里点要装的源添加（如「拷贝漫画」「绅士漫画」「禁漫天堂」「栗子漫画」「嬉皮漫画」「包子漫画」「哔咔漫画」「哔哩漫画」「H-Comic」「再漫画」「热辣漫画」「动漫屋」「瓜子漫画」「W漫画」「如漫画」「Komiic」「vomic漫」「漫蛙2Plus」「漫畫manga」）。
+2. 在源库列表里点要装的源添加（如「拷贝漫画」「绅士漫画」「禁漫天堂」「栗子漫画」「嬉皮漫画」「包子漫画」「哔咔漫画」「哔哩漫画」「H-Comic」「再漫画」「热辣漫画」「动漫屋」「瓜子漫画」「W漫画」「如漫画」「Komiic」「vomic漫」「漫蛙2Plus」「漫畫manga」「MangaDex」）。
 3. 回到首页/浏览页，源切换里选该源即可。
 
 注意：本源库各源的 key 沿用官方/上游源的 key（拷贝 `copy_manga`、
-绅士 `wnacg`、禁漫 `jm`、栗子 `lizimh`、嬉皮 `hipmh`、包子 `baozi`、哔咔 `picacg`、哔哩漫画 `bilimanga`、H-Comic `hcomic`、再漫画 `zaimanhua`、热辣漫画 `hot_manga`、动漫屋 `dm5`、瓜子漫画 `guazimanhua`、W漫画 `wmanhua`、如漫画 `rumanhua_fixed_v15`、Komiic `Komiic`、vomic漫 `vomic`、漫蛙2Plus `manwayuplus`、漫畫manga `manhuamanga`）。如果手机里已经装了官方/上游源库的同名源，添加本源会
+绅士 `wnacg`、禁漫 `jm`、栗子 `lizimh`、嬉皮 `hipmh`、包子 `baozi`、哔咔 `picacg`、哔哩漫画 `bilimanga`、H-Comic `hcomic`、再漫画 `zaimanhua`、热辣漫画 `hot_manga`、动漫屋 `dm5`、瓜子漫画 `guazimanhua`、W漫画 `wmanhua`、如漫画 `rumanhua_fixed_v15`、Komiic `Komiic`、vomic漫 `vomic`、漫蛙2Plus `manwayuplus`、漫畫manga `manhuamanga`、MangaDex `manga_dex`）。如果手机里已经装了官方/上游源库的同名源，添加本源会
 作为更新替换它，书架、阅读进度和源设置保留，不会丢；两个版本
 不能同时装。
 
@@ -51,6 +51,8 @@ https://raw.githubusercontent.com/aaa0820/manga-reader-sources/main/index.json
 | vomic漫 | `vomic.js` | `vomic` | 1.0.0 | 发现（热门漫画/最近更新/最新上架/已完结，无推荐分区）、题材/地区/来源/类型分类（带排序/状态选项）、排行（热门/最新）、搜索、详情（分组章节、相关作品）、阅读（原图）、签名接口、图片请求头组合探测、账号登录（游客可看详情、读正文需登录） |
 | 漫蛙2Plus | `manwayuplus.js` | `manwayuplus` | 1.0.0 | 发现（热门漫画/最近更新/新作上架/已完结，无推荐分区）、类型/主题/地区分类（带排序/状态/等级选项）、排行（热门/更新/新作）、搜索、详情（VIP 章节标记）、阅读（AES 解密图片，宿主需支持 onResponse，见下）、域名页自动刷新+多域名竞速、图床竞速、账号登录 |
 | 漫畫manga | `manhuamanga.js` | `manhuamanga` | 1.0.0 | 发现（总人气排行/最近更新/最新上架/已完结，无推荐分区）、题材分类（带排序/状态选项）、排行（总人气/人气/更新三榜）、搜索（验证码/限流中文提示）、详情、章节、阅读、域名竞速、封面/正文图床分别竞速、图片请求头组合探测、游客可读 |
+
+| MangaDex | `manga_dex.js` | `manga_dex` | 1.0.0 | 发现（最近更新/热门/评分，无推荐分区）、常用/标签分类（带排序/状态选项）、排行（热门/评分/最近更新三榜）、搜索（含 tag: 语法）、详情、章节（默认简中+繁中，设置可改语言，外链章剔除）、阅读（at-home 节点竞速、dataSaver 开关）、成人内容默认过滤（设置可开）、图片域名竞速、游客可读 |
 
 源设置：
 
@@ -1301,6 +1303,25 @@ vomic漫 v1.0.0（2026-12-21）：
   胜出图床 manhua.5um.net。
 - 未测：真机安装、用户网络下站点/图床可用性、
   付费/需登录章节实际表现。
+
+MangaDex v1.0.0（2026-12-23）：
+
+- key/作品 id/章节 id/封面路径/`image_quality`
+  设置沿用 Venera 官方源 manga_dex.js v1.2.0，
+  换源保留书架/进度/设置，不能与官方版同时装；
+  请求形状对照 keiyoushi Mihon all/mangadex
+  （语言过滤、contentRating 分级、feed 全分级、
+  at-home + dataSaver），代码重新实现。
+- 发现最近更新/热门/评分，无推荐分区；章节默认
+  简中+繁中，设置可改语言；成人默认过滤
+  （safe+suggestive），设置可开 erotica/全部；
+  外链章节不列入目录。
+- mock 22 项全部通过。真实接口本机出口被
+  MangaDex edge 验证拦截（api/图片域名 302
+  challenge / 403，ping 通），源已识别并中文
+  报错提示换节点/网页登录过验证；真实全链
+  待真机（手机出口）验证：发现/搜索/详情/
+  中文章节/at-home 首图。
 
 ## 维护
 
