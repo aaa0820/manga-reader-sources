@@ -58,7 +58,10 @@ class MangaDex extends ComicSource {
 
     key = "manga_dex"
 
-    version = "1.0.0"
+    version = "1.0.1"
+
+    // 网页登录入口：出口被人机验证拦时在 WebView 过验证回填 cookie
+    loginUrl = "https://mangadex.org"
 
     minAppVersion = "1.6.0"
 
