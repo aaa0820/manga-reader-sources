@@ -39,9 +39,12 @@ class ComicSource {
 }
 
 let mockHandler = null;
+let nodeDown = false;
 const requestLog = [];
+const headerLog = [];
 async function send(method, url, headers, data) {
   requestLog.push(url);
+  headerLog.push(headers ?? {});
   if (mockMode) {
     const r = mockHandler(url, headers, method, data);
     if (r.delay) await new Promise((res) => setTimeout(res, r.delay));
@@ -95,6 +98,8 @@ const resetState = () => {
   for (const k of Object.keys(storedData)) delete storedData[k];
   for (const k of Object.keys(cookieJar)) delete cookieJar[k];
   requestLog.length = 0;
+  headerLog.length = 0;
+  nodeDown = false;
 };
 
 /* ---------- mock 数据 ---------- */
@@ -139,8 +144,12 @@ function installMock() {
   mockHandler = (url, headers) => {
     const u = new URL(url);
     // 图片探测：大 Range 回 206
+    if (nodeDown && u.hostname === "node.example.net") {
+      return { status: 404, body: "" };
+    }
     if (u.pathname.includes("/covers/")
-      || u.pathname.includes("/data/")) {
+      || u.pathname.includes("/data/")
+      || u.pathname.includes("/data-saver/")) {
       return {
         status: 206,
         headers: {
@@ -276,11 +285,35 @@ async function runMock() {
   const ep = await src.comic.loadEp(manga(1).id, chapter(1, "zh", 1).id);
   check("阅读原图 3 页", ep.images.length === 3
     && ep.images[0].includes("/data/abc123/1.png"));
+  check("正文图优先 at-home 节点不改写 uploads",
+    ep.images.every((u) => u.startsWith("https://node.example.net/")));
+  check("全部请求应用 UA（浏览器 UA 被 edge 拦）",
+    headerLog.length > 0 && headerLog.every((h) =>
+      (h["User-Agent"] ?? "").startsWith("MangaReader/")));
+  check("loginUserAgent 与请求 UA 一致",
+    src.loginUserAgent === src.imageCombos()[0]["User-Agent"]
+    && src.loginUserAgent === src.apiHeaders()["User-Agent"]);
   const cfg = src.comic.onImageLoad(ep.images[0]);
   check("onImageLoad 带 Referer+失败兜底",
     cfg.headers.Referer === "https://mangadex.org/"
+    && cfg.url === ep.images[0]
     && typeof cfg.onLoadFailed === "function"
     && cfg.onLoadFailed().url.includes("/data-saver/"));
+  // 旧版记住的 uploads 域名不能改写正文图
+  storedData["_last_good_image_host"] =
+    "https://uploads.mangadex.org";
+  const cfgPoisoned = src.comic.onImageLoad(ep.images[0]);
+  check("旧记住 uploads 不改写正文图",
+    cfgPoisoned.url === ep.images[0]);
+  delete storedData["_last_good_image_host"];
+  // at-home 节点不可用才退 uploads
+  nodeDown = true;
+  const epFallback = await src.comic.loadEp(
+    manga(1).id, chapter(1, "zh", 1).id);
+  check("节点不可用退 uploads 兜底",
+    epFallback.images[0].startsWith(
+      "https://uploads.mangadex.org/data/abc123/"));
+  nodeDown = false;
 
   storedSettings.image_quality = "Compressed";
   const epSaver = await src.comic.loadEp(
@@ -350,7 +383,7 @@ async function runReal() {
       `HTTP ${res.status} ${Math.round(buf.byteLength / 1024)}KB`);
   } catch (e) {
     console.log("✗ 真实接口未通：" + String(e));
-    console.log("（本机出口被 edge 验证拦属预期，手机出口需真机验）");
+    console.log("（应用 UA 下本机应可通；仍失败多半出口 IP 被拦）");
     failures++;
   }
 }
