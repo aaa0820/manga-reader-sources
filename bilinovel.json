@@ -1,0 +1,59 @@
+[
+  {
+    "bookSourceComment": "哔哩轻小说（www.bilinovel.net，杰奇系 themes/zhmb，简体；另有繁体镜像）。① 搜索：站内 /search.html 是 POST(searchkey) 表单，但被 4 位图片验证码（hidden search_challenge，通过后 30 分钟免验证）拦截，机器无法自动识别，搜索常返回空结果，请主要用发现页浏览。② 发现页：/wenku/{order}_{tagid}_{isfull}_{anime}_{rgroupid}_{sortid}_{typeid}_{words}_{page}_{update}.html（10 个字段缺一不可），已配最近更新/最新入库/周点击/月点击/收藏/字数/完本/三日内更新、日本·华文·Web·韩国轻小说与轻改漫画、恋爱后宫校园异世界等标签，全部可翻页。③ 详情：/novel/{id}.html，书名 h1.book-title、作者 span.authorname、封面 img.book-cover、简介在 section#bookSummary 的 <content> 里。④ 目录：/novel/{id}/catalog，章节是 li.chapter-li.jsChapter（卷标题 li.chapter-bar、卷封面 li.volume-cover 也带 chapter-li，故用 jsChapter 区分），一次返回全部章节。⑤ 正文：章节页对普通请求只给前 500~600 字并追加「（內容加載失敗！請刷新或更換瀏覽器）」，请求头带站内 Cookie night=0 后直接返回完整正文，无需 WebView；规则同时兼容纯文字章、插图章与轻改漫画的整章图片（img3.readpai.com，占位 sloading.svg 已过滤）。⑥ 登录：抽查多本热门书目录与章节参数 chapterisvip 均为 0，未发现必须登录才能看的章节；站点 /login.php 当前恒返回「登录失败」错误页（/register.php 同样），登录入口仅作预留，正常阅读不需要登录。",
+    "bookSourceGroup": "轻小说",
+    "bookSourceName": "哔哩轻小说",
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://www.bilinovel.net",
+    "bookUrlPattern": "https://www\\.bilinovel\\.net/novel/\\d+\\.html",
+    "customButton": false,
+    "customOrder": 9,
+    "enabled": true,
+    "enabledCookieJar": true,
+    "enabledExplore": true,
+    "eventListener": false,
+    "exploreUrl": "最近更新::https://www.bilinovel.net/wenku/lastupdate_0_0_0_0_0_0_0_{{page}}_0.html\n最新入库::https://www.bilinovel.net/wenku/postdate_0_0_0_0_0_0_0_{{page}}_0.html\n周点击榜::https://www.bilinovel.net/wenku/weekvisit_0_0_0_0_0_0_0_{{page}}_0.html\n月点击榜::https://www.bilinovel.net/wenku/monthvisit_0_0_0_0_0_0_0_{{page}}_0.html\n收藏榜::https://www.bilinovel.net/wenku/goodnum_0_0_0_0_0_0_0_{{page}}_0.html\n字数榜::https://www.bilinovel.net/wenku/words_0_0_0_0_0_0_0_{{page}}_0.html\n已完本::https://www.bilinovel.net/wenku/lastupdate_0_5_0_0_0_0_0_{{page}}_0.html\n三日内更新::https://www.bilinovel.net/wenku/lastupdate_0_0_0_0_0_0_0_{{page}}_1.html\n日本轻小说::https://www.bilinovel.net/wenku/lastupdate_0_0_0_1_0_0_0_{{page}}_0.html\n华文轻小说::https://www.bilinovel.net/wenku/lastupdate_0_0_0_2_0_0_0_{{page}}_0.html\nWeb轻小说::https://www.bilinovel.net/wenku/lastupdate_0_0_0_3_0_0_0_{{page}}_0.html\n轻改漫画::https://www.bilinovel.net/wenku/lastupdate_0_0_0_4_0_0_0_{{page}}_0.html\n韩国轻小说::https://www.bilinovel.net/wenku/lastupdate_0_0_0_5_0_0_0_{{page}}_0.html\n恋爱::https://www.bilinovel.net/wenku/lastupdate_64_0_0_0_0_0_0_{{page}}_0.html\n后宫::https://www.bilinovel.net/wenku/lastupdate_48_0_0_0_0_0_0_{{page}}_0.html\n校园::https://www.bilinovel.net/wenku/lastupdate_63_0_0_0_0_0_0_{{page}}_0.html\n异世界::https://www.bilinovel.net/wenku/lastupdate_47_0_0_0_0_0_0_{{page}}_0.html\n转生::https://www.bilinovel.net/wenku/lastupdate_26_0_0_0_0_0_0_{{page}}_0.html\n奇幻::https://www.bilinovel.net/wenku/lastupdate_15_0_0_0_0_0_0_{{page}}_0.html\n战斗::https://www.bilinovel.net/wenku/lastupdate_18_0_0_0_0_0_0_{{page}}_0.html\n冒险::https://www.bilinovel.net/wenku/lastupdate_61_0_0_0_0_0_0_{{page}}_0.html\n魔法::https://www.bilinovel.net/wenku/lastupdate_96_0_0_0_0_0_0_{{page}}_0.html\n悬疑::https://www.bilinovel.net/wenku/lastupdate_68_0_0_0_0_0_0_{{page}}_0.html\n治愈::https://www.bilinovel.net/wenku/lastupdate_98_0_0_0_0_0_0_{{page}}_0.html\n黑暗::https://www.bilinovel.net/wenku/lastupdate_189_0_0_0_0_0_0_{{page}}_0.html\n百合::https://www.bilinovel.net/wenku/lastupdate_27_0_0_0_0_0_0_{{page}}_0.html\n欢乐向::https://www.bilinovel.net/wenku/lastupdate_222_0_0_0_0_0_0_{{page}}_0.html\n科幻::https://www.bilinovel.net/wenku/lastupdate_56_0_0_0_0_0_0_{{page}}_0.html\n青春::https://www.bilinovel.net/wenku/lastupdate_67_0_0_0_0_0_0_{{page}}_0.html",
+    "header": "<js>\nvar ck = java.getCookie(\"https://www.bilinovel.net\");\nvar h = {\n  \"User-Agent\": \"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\",\n  \"Accept\": \"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\",\n  \"Accept-Language\": \"zh-CN,zh;q=0.9,en;q=0.8\",\n  \"sec-ch-ua\": \"\\\"Chromium\\\";v=\\\"131\\\", \\\"Google Chrome\\\";v=\\\"131\\\", \\\"Not_A Brand\\\";v=\\\"24\\\"\",\n  \"sec-ch-ua-mobile\": \"?0\",\n  \"sec-ch-ua-platform\": \"\\\"Windows\\\"\",\n  \"Upgrade-Insecure-Requests\": \"1\",\n  \"Referer\": \"https://www.bilinovel.net/\"\n};\nck = String(ck || \"\").replace(/(^|;\\s*)night=[^;]*;?\\s*/g, \"$1\");\nck = ck.replace(/;\\s*$/, \"\").replace(/^\\s*;\\s*/, \"\");\n// 站点对“非阅读态”请求只返回正文前 500~600 字，并在结尾塞入「（內容加載失敗！請刷新或更換瀏覽器）」；\n// 带上站内 Cookie night=0 后同一章节页直接返回完整正文（实测 351001 由 574 字恢复为完整 1661 字 / 53 段）。\nh[\"Cookie\"] = ck ? \"night=0; \" + ck : \"night=0\";\nJSON.stringify(h);\n</js>",
+    "lastUpdateTime": 1796628309388,
+    "loginUrl": "https://www.bilinovel.net/login.php",
+    "respondTime": 180000,
+    "ruleBookInfo": {
+      "author": "class.authorname@text",
+      "canReName": "1",
+      "coverUrl": "img.book-cover@src",
+      "intro": "<js>\nvar h = String(java.getString(\"id.bookSummary@html\") || \"\");\nvar a = h.indexOf(\"<content>\");\nvar b = h.indexOf(\"</content>\");\nif (a >= 0 && b > a) h = h.substring(a + 9, b);\nh = h.replace(/<br\\s*\\/?>/gi, \"\\n\").replace(/<[^>]+>/g, \"\").replace(/&nbsp;/g, \" \").trim();\nh\n</js>",
+      "kind": "class.tag-small-group origin-left@tag.em@text",
+      "name": "class.book-title@text",
+      "tocUrl": "id.btnReadBook@href"
+    },
+    "ruleContent": {
+      "content": "<js>\nvar h = (typeof result === \"undefined\" || !result) ? \"\" : String(result);\nvar s = h.indexOf('id=\"acontent\"');\nvar txt = \"\";\nif (s < 0) {\n  txt = h.length < 3000 ? \"（本章需要登录或该章节暂不可用，请稍后重试。）\" : \"（正文未找到，请刷新或更换线路。）\";\n} else {\n  var seg = h.substring(s);\n  seg = seg.substring(seg.indexOf(\">\") + 1); // 跳过 #acontent 自身的开标签\n  var e = seg.indexOf('id=\"toptext\"');\n  if (e > 0) {\n    var cut = seg.lastIndexOf(\"<\", e);\n    seg = seg.substring(0, cut > 0 ? cut : e);\n  }\n  seg = seg.replace(/<script[\\s\\S]*?<\\/script>/gi, \"\")\n           .replace(/<style[\\s\\S]*?<\\/style>/gi, \"\")\n           .replace(/<!--[\\s\\S]*?-->/g, \"\")\n           .replace(/<div[^>]*class=\"[^\"]*(?:csgo|adsbygoogle)[^\"]*\"[\\s\\S]*?<\\/div>/gi, \"\");\n  // 图片先换成占位符，保证图片与文字的相对顺序不变\n  var imgs = [];\n  seg = seg.replace(/<img\\b[^>]*>/gi, function (tag) {\n    var src = (tag.match(/data-src\\s*=\\s*[\"']([^\"']+)[\"']/i) || [])[1] ||\n              (tag.match(/(?:^|\\s)src\\s*=\\s*[\"']([^\"']+)[\"']/i) || [])[1] || \"\";\n    if (!src) return \"\";\n    if (src.indexOf(\"sloading\") >= 0 || src.indexOf(\"book-cover-no\") >= 0 || src.indexOf(\"data:\") === 0) return \"\";\n    if (src.indexOf(\"//\") === 0) src = \"https:\" + src;\n    if (src.charAt(0) === \"/\") src = \"https://www.bilinovel.net\" + src;\n    imgs.push(src);\n    return \"\\n@@IMG\" + (imgs.length - 1) + \"@@\\n\";\n  });\n  seg = seg.replace(/<br\\s*\\/?>/gi, \"\\n\")\n           .replace(/<\\/(?:p|div|h1|h2|h3|li|tr)>/gi, \"\\n\")\n           .replace(/<[^>]+>/g, \"\");\n  seg = seg.replace(/&nbsp;/g, \" \").replace(/&amp;/g, \"&\").replace(/&lt;/g, \"<\").replace(/&gt;/g, \">\")\n           .replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\").replace(/&ldquo;/g, \"“\").replace(/&rdquo;/g, \"”\");\n  var junk = /^(翻上页|翻下页|呼出功能|漫画＆插图|建议使用上下翻页|【翻页模式】.*|本章未完.*|內容加載失敗.*|内容加载失败.*)$/;\n  var lines = seg.split(\"\\n\"), out = [];\n  for (var i = 0; i < lines.length; i++) {\n    var line = lines[i].replace(/[ \\t\\u00a0\\u3000]+/g, \" \").trim();\n    if (!line) continue;\n    // 去掉截断标记（无 night=0 时整段追加在正文末尾）\n    line = line.replace(/[（(【][^（）()【】]*?(?:加載失敗|加载失败)[^）)】]*[）)】]?/g, \"\").trim();\n    if (!line) continue;\n    var m = line.match(/^@@IMG(\\d+)@@$/);\n    if (m) { out.push('<img src=\"' + imgs[parseInt(m[1], 10)] + '\"/>'); continue; }\n    if (junk.test(line)) continue;\n    out.push(\"<p>\" + line + \"</p>\");\n  }\n  txt = out.join(\"\\n\") || \"（本章内容暂不可用，请刷新或更换线路。）\";\n}\ntxt\n</js>",
+      "imageStyle": "FULL"
+    },
+    "ruleExplore": {
+      "author": "class.book-author@ownText",
+      "bookList": "class.book-li",
+      "bookUrl": "tag.a@href",
+      "coverUrl": "img@data-src",
+      "intro": "class.book-desc@text",
+      "kind": "class.tag-small-group origin-right@tag.em@text##\\s+##,",
+      "name": "class.book-title@text"
+    },
+    "ruleSearch": {
+      "author": "class.book-author@ownText",
+      "bookList": "class.book-li",
+      "bookUrl": "tag.a@href",
+      "coverUrl": "img@data-src",
+      "intro": "class.book-desc@text",
+      "kind": "class.tag-small-group origin-right@tag.em@text##\\s+##,",
+      "name": "class.book-title@text"
+    },
+    "ruleToc": {
+      "chapterList": "class.jsChapter",
+      "chapterName": "class.chapter-index@text",
+      "chapterUrl": "tag.a@href"
+    },
+    "searchUrl": "<js>\npage == 1\n  ? \"/search.html,\" + JSON.stringify({ method: \"POST\", body: \"searchkey={{key}}&searchtype=all\" })\n  : \"\"\n</js>",
+    "weight": 0
+  }
+]

@@ -1,151 +1,175 @@
 [
- {
-  "description": "拷贝漫画（漫读自维护版）：发现/分类/排行/搜索/详情/章节/阅读",
-  "fileName": "copymanga.js",
-  "key": "copy_manga",
-  "name": "拷贝漫画",
-  "version": "1.0.5"
- },
- {
-  "description": "绅士漫画（漫读自维护版）：热门/最近更新/分类/排行/搜索/详情/章节/阅读，镜像自动切换、标题屏蔽",
-  "fileName": "wnacg.js",
-  "key": "wnacg",
-  "name": "绅士漫画",
-  "version": "1.0.0"
- },
- {
-  "name": "禁漫天堂",
-  "fileName": "jm.js",
-  "key": "jm",
-  "version": "1.0.0",
-  "description": "禁漫天堂（漫读自维护版）：热门/最近更新/分类/排行/搜索/详情/章节/阅读，域名自动切换、类别屏蔽、图片解扰声明（需宿主支持 modifyImage）"
- },
- {
-  "name": "栗子漫画",
-  "fileName": "lizimh.js",
-  "key": "lizimh",
-  "version": "1.0.2",
-  "description": "栗子漫画（漫读自维护版）：热门排行/最近更新/首页分区、地区/题材分类、排行、搜索、详情、章节、阅读（旧章游客探测、新章邮箱密码登录+官方广告任务解锁提示），API 入口自动恢复"
- },
- {
-  "name": "嬉皮漫画",
-  "fileName": "hipmh.js",
-  "key": "hipmh",
-  "version": "1.0.2",
-  "description": "嬉皮漫画（漫读自维护版）：人气榜/最近更新/最新上架/高分韩漫/已完结、分区/状态/标签/题材分类、排行、随机、搜索、详情、章节、阅读，接口域名与图床自动切换"
- },
- {
-  "name": "包子漫画",
-  "fileName": "baozi.js",
-  "key": "baozi",
-  "version": "1.0.1",
-  "description": "包子漫画（漫读自维护版）：热门/热血/最新上架/最近更新（无推荐分区）、常用/类型/地区/状态分类、排行、搜索、详情、章节、阅读，域名与图床自动切换、账号登录"
- },
- {
-  "name": "哔咔漫画",
-  "fileName": "picacg.js",
-  "key": "picacg",
-  "version": "1.0.0",
-  "description": "哔咔漫画（漫读自维护版）：最新更新/日榜/周榜/月榜/随机（无推荐分区）、主题分类、排行、搜索、详情、章节、阅读，账号密码登录（游客看不了），API 分流与图床自动切换"
- },
- {
-  "name": "哔哩漫画",
-  "fileName": "bilimanga.js",
-  "key": "bilimanga",
-  "version": "1.0.5",
-  "description": "哔哩漫画（漫读自维护版）：周点击榜/最近更新/最新入库/收藏榜/新书榜（无推荐分区）、常用/主题/类型/地区/状态分类（带排序选项）、排行、搜索（站点验证码时中文提示）、详情、章节（含隐藏章）、阅读（页序还原），域名与封面自动切换、图片代理设置、账号登录"
- },
- {
-  "name": "H-Comic",
-  "fileName": "hcomic.js",
-  "key": "hcomic",
-  "version": "1.0.0",
-  "description": "H-Comic（漫读自维护版）：最新更新/随机漫画/全彩（无推荐分区）、常用/热门标签分类、搜索（带标签过滤）、详情、阅读（全一话），域名/图床自动切换，游客可读"
- },
- {
-  "name": "新笔趣阁（小说）",
-  "fileName": "xbiquge.json",
-  "key": "legado:https://www.xbiquge123.com",
-  "version": "1.0.1",
-  "description": "新笔趣阁小说源（Legado 书源格式）：热门/分类、搜索、详情、目录、正文在线阅读",
-  "type": "novel"
- },
- {
-  "name": "全本小说（小说）",
-  "fileName": "quanben.json",
-  "key": "legado:https://www.quanben.io",
-  "version": "1.0.0",
-  "description": "全本小说网小说源（Legado 书源格式）：分类、搜索、详情、完整目录、正文在线阅读，不走 Cloudflare 较稳",
-  "type": "novel"
- },
- {
-  "name": "再漫画",
-  "fileName": "zaimanhua.js",
-  "key": "zaimanhua",
-  "version": "1.0.0",
-  "description": "再漫画（漫读自维护版）：最近更新/周排行/总排行/热血（无推荐分区）、排行榜与题材分类、搜索、详情、章节、阅读，接口域名自动切换、图片请求头组合探测、账号登录"
- },
- {
-  "name": "热辣漫画",
-  "fileName": "hotmanga.js",
-  "key": "hot_manga",
-  "version": "1.0.0",
-  "description": "热辣漫画（漫读自维护版）：免费/付费更新与周排行（无推荐分区）、排行/主题/主页分类、搜索、详情、章节、阅读，接口域名自动切换、图片请求头组合探测、账号登录"
- },
- {
-  "name": "动漫屋",
-  "fileName": "dm5.js",
-  "key": "dm5",
-  "version": "1.0.0",
-  "description": "动漫屋（漫读自维护版）：人气排行/最近更新/最新上架/已完结（无推荐分区）、常用/题材/地区/受众/状态分类、排行四榜、搜索、详情（连载/番外分组）、章节、阅读，域名自动切换、图片请求头组合探测、封面图床竞速"
- },
- {
-  "name": "瓜子漫画",
-  "fileName": "guazimanhua.js",
-  "key": "guazimanhua",
-  "version": "1.0.0",
-  "description": "瓜子漫画（漫读自维护版）：今日热门/最近更新/人气排行/已完结（无推荐分区）、常用/题材/地区/受众/状态分类、排行四榜、搜索、详情、章节、阅读，域名自动切换、图床竞速、图片请求头组合探测、账号登录"
- },
- {
-  "name": "W漫画",
-  "fileName": "wmanhua.js",
-  "key": "wmanhua",
-  "version": "1.0.0",
-  "description": "W漫画（漫读自维护版）：热门漫画/本周排行/最近更新（无推荐分区）、常用/分类/标签分类（带状态/排序选项）、排行三榜、搜索、详情（全量目录）、章节、阅读，域名自动切换、图床竞速、图片请求头组合探测、账号登录"
- },
- {
-  "name": "如漫画",
-  "fileName": "rumanhua.js",
-  "key": "rumanhua_fixed_v15",
-  "version": "1.0.0",
-  "description": "如漫画（漫读自维护版）：人气榜/最近更新/新漫画（无精选/推荐分区）、常用/题材分类、排行五榜、搜索、详情（全量目录、倒序重排）、章节、阅读，域名自动切换、封面图床竞速、图片请求头组合探测"
- },
- {
-  "name": "Komiic",
-  "fileName": "komiic.js",
-  "key": "Komiic",
-  "version": "1.0.0",
-  "description": "Komiic（漫读自维护版）：最近更新/月排行/綜合排行（无推荐分区）、常用/主题分类（带排序/状态选项）、排行两榜、搜索、详情（卷/章筛选）、章节、阅读（图片票据），双域名竞速、图床竞速、图片请求头组合探测、账号登录"
- },
- {
-  "name": "vomic漫",
-  "fileName": "vomic.js",
-  "key": "vomic",
-  "version": "1.0.0",
-  "description": "vomic漫（漫读自维护版）：热门漫画/最近更新/最新上架/已完结（无推荐分区）、题材/地区/来源/类型分类（带排序/状态选项）、排行、搜索、详情（分组章节）、阅读（原图）、签名接口、图片请求头组合探测、账号登录（游客可看详情、读正文需登录）"
- },
- {
-  "name": "漫蛙2Plus",
-  "fileName": "manwayuplus.js",
-  "key": "manwayuplus",
-  "version": "1.0.0",
-  "description": "漫蛙2Plus（漫读自维护版）：热门漫画/最近更新/新作上架/已完结（无推荐分区）、类型/主题/地区分类（带排序/状态/等级选项）、排行、搜索、详情、章节（VIP 标记）、阅读（AES 解密图片，需宿主支持 onResponse）、域名页自动刷新+多域名竞速、图床竞速、账号登录"
- },
- {
-  "name": "漫畫manga",
-  "fileName": "manhuamanga.js",
-  "key": "manhuamanga",
-  "version": "1.0.0",
-  "description": "漫畫manga（漫读自维护版）：总人气排行/最近更新/最新上架/已完结（无推荐分区）、题材分类（带排序/状态选项）、排行三榜、搜索（验证码/限流中文提示）、详情、章节、阅读、域名竞速、封面/正文图床分别竞速、图片请求头组合探测、游客可读"
- }
+  {
+    "description": "拷贝漫画（漫读自维护版）：发现/分类/排行/搜索/详情/章节/阅读",
+    "fileName": "copymanga.js",
+    "key": "copy_manga",
+    "name": "拷贝漫画",
+    "version": "1.0.5"
+  },
+  {
+    "description": "绅士漫画（漫读自维护版）：热门/最近更新/分类/排行/搜索/详情/章节/阅读，镜像自动切换、标题屏蔽",
+    "fileName": "wnacg.js",
+    "key": "wnacg",
+    "name": "绅士漫画",
+    "version": "1.0.0"
+  },
+  {
+    "name": "禁漫天堂",
+    "fileName": "jm.js",
+    "key": "jm",
+    "version": "1.0.0",
+    "description": "禁漫天堂（漫读自维护版）：热门/最近更新/分类/排行/搜索/详情/章节/阅读，域名自动切换、类别屏蔽、图片解扰声明（需宿主支持 modifyImage）"
+  },
+  {
+    "name": "栗子漫画",
+    "fileName": "lizimh.js",
+    "key": "lizimh",
+    "version": "1.0.2",
+    "description": "栗子漫画（漫读自维护版）：热门排行/最近更新/首页分区、地区/题材分类、排行、搜索、详情、章节、阅读（旧章游客探测、新章邮箱密码登录+官方广告任务解锁提示），API 入口自动恢复"
+  },
+  {
+    "name": "嬉皮漫画",
+    "fileName": "hipmh.js",
+    "key": "hipmh",
+    "version": "1.0.2",
+    "description": "嬉皮漫画（漫读自维护版）：人气榜/最近更新/最新上架/高分韩漫/已完结、分区/状态/标签/题材分类、排行、随机、搜索、详情、章节、阅读，接口域名与图床自动切换"
+  },
+  {
+    "name": "包子漫画",
+    "fileName": "baozi.js",
+    "key": "baozi",
+    "version": "1.0.1",
+    "description": "包子漫画（漫读自维护版）：热门/热血/最新上架/最近更新（无推荐分区）、常用/类型/地区/状态分类、排行、搜索、详情、章节、阅读，域名与图床自动切换、账号登录"
+  },
+  {
+    "name": "哔咔漫画",
+    "fileName": "picacg.js",
+    "key": "picacg",
+    "version": "1.0.0",
+    "description": "哔咔漫画（漫读自维护版）：最新更新/日榜/周榜/月榜/随机（无推荐分区）、主题分类、排行、搜索、详情、章节、阅读，账号密码登录（游客看不了），API 分流与图床自动切换"
+  },
+  {
+    "name": "哔哩漫画",
+    "fileName": "bilimanga.js",
+    "key": "bilimanga",
+    "version": "1.0.5",
+    "description": "哔哩漫画（漫读自维护版）：周点击榜/最近更新/最新入库/收藏榜/新书榜（无推荐分区）、常用/主题/类型/地区/状态分类（带排序选项）、排行、搜索（站点验证码时中文提示）、详情、章节（含隐藏章）、阅读（页序还原），域名与封面自动切换、图片代理设置、账号登录"
+  },
+  {
+    "name": "H-Comic",
+    "fileName": "hcomic.js",
+    "key": "hcomic",
+    "version": "1.0.0",
+    "description": "H-Comic（漫读自维护版）：最新更新/随机漫画/全彩（无推荐分区）、常用/热门标签分类、搜索（带标签过滤）、详情、阅读（全一话），域名/图床自动切换，游客可读"
+  },
+  {
+    "name": "新笔趣阁（小说）",
+    "fileName": "xbiquge.json",
+    "key": "legado:https://www.xbiquge123.com",
+    "version": "1.0.1",
+    "description": "新笔趣阁小说源（Legado 书源格式）：热门/分类、搜索、详情、目录、正文在线阅读",
+    "type": "novel"
+  },
+  {
+    "name": "全本小说（小说）",
+    "fileName": "quanben.json",
+    "key": "legado:https://www.quanben.io",
+    "version": "1.0.0",
+    "description": "全本小说网小说源（Legado 书源格式）：分类、搜索、详情、完整目录、正文在线阅读，不走 Cloudflare 较稳",
+    "type": "novel"
+  },
+  {
+    "name": "再漫画",
+    "fileName": "zaimanhua.js",
+    "key": "zaimanhua",
+    "version": "1.0.0",
+    "description": "再漫画（漫读自维护版）：最近更新/周排行/总排行/热血（无推荐分区）、排行榜与题材分类、搜索、详情、章节、阅读，接口域名自动切换、图片请求头组合探测、账号登录"
+  },
+  {
+    "name": "热辣漫画",
+    "fileName": "hotmanga.js",
+    "key": "hot_manga",
+    "version": "1.0.0",
+    "description": "热辣漫画（漫读自维护版）：免费/付费更新与周排行（无推荐分区）、排行/主题/主页分类、搜索、详情、章节、阅读，接口域名自动切换、图片请求头组合探测、账号登录"
+  },
+  {
+    "name": "动漫屋",
+    "fileName": "dm5.js",
+    "key": "dm5",
+    "version": "1.0.0",
+    "description": "动漫屋（漫读自维护版）：人气排行/最近更新/最新上架/已完结（无推荐分区）、常用/题材/地区/受众/状态分类、排行四榜、搜索、详情（连载/番外分组）、章节、阅读，域名自动切换、图片请求头组合探测、封面图床竞速"
+  },
+  {
+    "name": "瓜子漫画",
+    "fileName": "guazimanhua.js",
+    "key": "guazimanhua",
+    "version": "1.0.0",
+    "description": "瓜子漫画（漫读自维护版）：今日热门/最近更新/人气排行/已完结（无推荐分区）、常用/题材/地区/受众/状态分类、排行四榜、搜索、详情、章节、阅读，域名自动切换、图床竞速、图片请求头组合探测、账号登录"
+  },
+  {
+    "name": "W漫画",
+    "fileName": "wmanhua.js",
+    "key": "wmanhua",
+    "version": "1.0.0",
+    "description": "W漫画（漫读自维护版）：热门漫画/本周排行/最近更新（无推荐分区）、常用/分类/标签分类（带状态/排序选项）、排行三榜、搜索、详情（全量目录）、章节、阅读，域名自动切换、图床竞速、图片请求头组合探测、账号登录"
+  },
+  {
+    "name": "如漫画",
+    "fileName": "rumanhua.js",
+    "key": "rumanhua_fixed_v15",
+    "version": "1.0.0",
+    "description": "如漫画（漫读自维护版）：人气榜/最近更新/新漫画（无精选/推荐分区）、常用/题材分类、排行五榜、搜索、详情（全量目录、倒序重排）、章节、阅读，域名自动切换、封面图床竞速、图片请求头组合探测"
+  },
+  {
+    "name": "Komiic",
+    "fileName": "komiic.js",
+    "key": "Komiic",
+    "version": "1.0.0",
+    "description": "Komiic（漫读自维护版）：最近更新/月排行/綜合排行（无推荐分区）、常用/主题分类（带排序/状态选项）、排行两榜、搜索、详情（卷/章筛选）、章节、阅读（图片票据），双域名竞速、图床竞速、图片请求头组合探测、账号登录"
+  },
+  {
+    "name": "vomic漫",
+    "fileName": "vomic.js",
+    "key": "vomic",
+    "version": "1.0.0",
+    "description": "vomic漫（漫读自维护版）：热门漫画/最近更新/最新上架/已完结（无推荐分区）、题材/地区/来源/类型分类（带排序/状态选项）、排行、搜索、详情（分组章节）、阅读（原图）、签名接口、图片请求头组合探测、账号登录（游客可看详情、读正文需登录）"
+  },
+  {
+    "name": "漫蛙2Plus",
+    "fileName": "manwayuplus.js",
+    "key": "manwayuplus",
+    "version": "1.0.0",
+    "description": "漫蛙2Plus（漫读自维护版）：热门漫画/最近更新/新作上架/已完结（无推荐分区）、类型/主题/地区分类（带排序/状态/等级选项）、排行、搜索、详情、章节（VIP 标记）、阅读（AES 解密图片，需宿主支持 onResponse）、域名页自动刷新+多域名竞速、图床竞速、账号登录"
+  },
+  {
+    "name": "漫畫manga",
+    "fileName": "manhuamanga.js",
+    "key": "manhuamanga",
+    "version": "1.0.0",
+    "description": "漫畫manga（漫读自维护版）：总人气排行/最近更新/最新上架/已完结（无推荐分区）、题材分类（带排序/状态选项）、排行三榜、搜索（验证码/限流中文提示）、详情、章节、阅读、域名竞速、封面/正文图床分别竞速、图片请求头组合探测、游客可读"
+  },
+  {
+    "name": "幻梦轻小说",
+    "fileName": "huanmeng.json",
+    "key": "legado:https://www.huanmengacg.com",
+    "version": "1.0.0",
+    "type": "novel",
+    "description": "幻梦轻小说9.0：发现/搜索/详情/目录/正文全通（实测）"
+  },
+  {
+    "name": "哔哩轻小说",
+    "fileName": "bilinovel.json",
+    "key": "legado:https://www.bilinovel.net",
+    "version": "1.0.0",
+    "type": "novel",
+    "description": "哔哩轻小说：发现页浏览为主，搜索有图片验证码；被Cloudflare拦时用源菜单网页登录过验证"
+  },
+  {
+    "name": "轻小说文库",
+    "fileName": "wenku8.json",
+    "key": "legado:https://www.wenku8.net",
+    "version": "1.0.0",
+    "type": "novel",
+    "description": "轻小说文库：全站Cloudflare验证，需源菜单网页登录过验证+登录后阅读"
+  }
 ]
